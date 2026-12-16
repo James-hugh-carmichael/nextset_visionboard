@@ -122,3 +122,38 @@ def test_save_on_exit(tmp_path):
     a.handle_key("l", 1.0)
     assert save_on_exit(a, out) is True
     assert load_gesture_gt(out) == [ev("stomp_left", 1.0)]
+
+
+def test_save_on_exit_preserves_existing_and_backs_up(tmp_path):
+    from nextset.eval.annotate import save_on_exit
+
+    out = tmp_path / "o.gestures.csv"
+    save_gesture_gt([ev("stomp_left", 1.0)], out)
+    old = out.read_text()
+    a = Annotator(load_gesture_gt(out))
+    assert a.events == [ev("stomp_left", 1.0)] and not a.dirty
+    a.handle_key("r", 2.0)
+    assert save_on_exit(a, out) is True
+    assert load_gesture_gt(out) == [ev("stomp_left", 1.0), ev("stomp_right", 2.0)]
+    assert (tmp_path / "o.gestures.csv.bak").read_text() == old
+
+
+def test_undo_all_writes_header_only(tmp_path):
+    from nextset.eval.annotate import save_on_exit
+
+    out = tmp_path / "o.gestures.csv"
+    save_gesture_gt([ev("stomp_left", 1.0)], out)
+    a = Annotator(load_gesture_gt(out))
+    a.handle_key("u", 0.0)
+    assert save_on_exit(a, out) is True
+    assert load_gesture_gt(out) == []
+    assert out.read_text().strip() == "label,timestamp"
+
+
+def test_no_change_no_write(tmp_path):
+    from nextset.eval.annotate import save_on_exit
+
+    out = tmp_path / "o.gestures.csv"
+    save_gesture_gt([ev("stomp_left", 1.0)], out)
+    assert save_on_exit(Annotator(load_gesture_gt(out)), out) is False
+    assert not (tmp_path / "o.gestures.csv.bak").exists()

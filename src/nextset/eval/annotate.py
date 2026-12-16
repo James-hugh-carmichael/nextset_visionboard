@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import shutil
 from collections import OrderedDict
 from pathlib import Path
 
 import numpy as np
 
-from nextset.eval.ground_truth import save_gesture_gt
+from nextset.eval.ground_truth import load_gesture_gt, save_gesture_gt
 from nextset.sources import to_bgr
 from nextset.types import GestureEvent
 
@@ -19,6 +20,12 @@ class Annotator:
 
     def __init__(self, events: list[GestureEvent] | None = None) -> None:
         self.events: list[GestureEvent] = list(events or [])
+        self._initial: list[GestureEvent] = list(self.events)
+
+    @property
+    def dirty(self) -> bool:
+        """True when the labels differ from those the session started with."""
+        return self.events != self._initial
 
     @property
     def last_label(self) -> str:
@@ -92,9 +99,12 @@ class FrameSeeker:
 
 
 def save_on_exit(ann: Annotator, out: Path) -> bool:
-    """Write labels on any exit path; skipped (False) when there are none."""
-    if not ann.events:
+    """Write labels if changed this session (even if now empty); keep a ``.bak``."""
+    if not ann.dirty:
         return False
+    out = Path(out)
+    if out.exists():
+        shutil.copyfile(out, out.with_name(out.name + ".bak"))
     save_gesture_gt(ann.events, out)
     return True
 
@@ -107,7 +117,7 @@ def run_annotator(video: Path, out: Path) -> int:
     if seeker.count == 0:
         seeker.close()
         raise ValueError(f"no frames in {video}")
-    ann = Annotator()
+    ann = Annotator(load_gesture_gt(out) if Path(out).exists() else None)
     idx = 0
     win = "annotate (, . step | l stomp_left | r stomp_right | u undo | q save+quit)"
     try:
