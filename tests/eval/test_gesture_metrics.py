@@ -73,3 +73,52 @@ def test_annotator_keys():
     a.handle_key("u", 0.0)
     assert a.handle_key("u", 0.0) == "undo"  # empty undo is safe
     assert a.events == []
+
+
+def _write_video(path, n=40):
+    import cv2
+    import numpy as np
+
+    w = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"MJPG"), 20.0, (64, 48))
+    for i in range(n):
+        w.write(np.full((48, 64, 3), i * 6, np.uint8))
+    w.release()
+
+
+def test_frame_seeker_random_access_and_timestamps(tmp_path):
+    from nextset.eval.annotate import FrameSeeker
+    from nextset.sources import VideoFileSource
+
+    v = tmp_path / "v.avi"
+    _write_video(v)
+    ref = [(t, img) for _, t, img in VideoFileSource(v)]
+    s = FrameSeeker(v, cache_size=4)
+    assert s.count == len(ref) == 40
+    for i in (30, 5, 5, 39, 0, 17, 18):
+        t, img = s.get(i)
+        assert t == pytest.approx(ref[i][0])
+        assert abs(int(img[0, 0, 0]) - int(ref[i][1][0, 0, 0])) <= 3
+    s.close()
+
+
+def test_frame_seeker_cache_bounded(tmp_path):
+    from nextset.eval.annotate import FrameSeeker
+
+    v = tmp_path / "v.avi"
+    _write_video(v)
+    s = FrameSeeker(v, cache_size=4)
+    for i in range(40):
+        s.get(i)
+        assert len(s._cache) <= 4
+    s.close()
+
+
+def test_save_on_exit(tmp_path):
+    from nextset.eval.annotate import save_on_exit
+
+    out = tmp_path / "o.gestures.csv"
+    a = Annotator()
+    assert save_on_exit(a, out) is False and not out.exists()
+    a.handle_key("l", 1.0)
+    assert save_on_exit(a, out) is True
+    assert load_gesture_gt(out) == [ev("stomp_left", 1.0)]

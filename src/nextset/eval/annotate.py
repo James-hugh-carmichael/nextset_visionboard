@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
 from pathlib import Path
 
+import numpy as np
+
 from nextset.eval.ground_truth import save_gesture_gt
+from nextset.sources import to_bgr
 from nextset.types import GestureEvent
 
 KEY_LABELS = {"l": "stomp_left", "r": "stomp_right"}
@@ -37,33 +41,97 @@ class Annotator:
         return "noop"
 
 
+class FrameSeeker:
+    """On-demand frame access with a bounded LRU cache (never holds the whole video).
+
+    Timestamps come from one grab-only pass (CAP_PROP_POS_MSEC / 1000 after each
+    frame), matching ``VideoFileSource``; no images are kept.
+    """
+
+    def __init__(self, video: Path, cache_size: int = 32) -> None:
+        import cv2
+
+        self._cv2 = cv2
+        self.path = Path(video)
+        if not self.path.is_file():
+            raise FileNotFoundError(f"video not found: {self.path}")
+        self._cap = cv2.VideoCapture(str(self.path))
+        if not self._cap.isOpened():
+            raise RuntimeError(f"could not open video: {self.path}")
+        self.cache_size = cache_size
+        self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
+        self.timestamps: list[float] = []
+        while self._cap.grab():
+            self.timestamps.append(self._cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0)
+        self._cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+        self._next = 0  # index the capture will decode next
+
+    @property
+    def count(self) -> int:
+        return len(self.timestamps)
+
+    def get(self, idx: int) -> tuple[float, np.ndarray]:
+        if not 0 <= idx < self.count:
+            raise IndexError(idx)
+        if idx in self._cache:
+            self._cache.move_to_end(idx)
+        else:
+            if idx != self._next:
+                self._cap.set(self._cv2.CAP_PROP_POS_FRAMES, idx)
+            ok, frame = self._cap.read()
+            if not ok:
+                raise RuntimeError(f"could not read frame {idx}")
+            self._next = idx + 1
+            self._cache[idx] = to_bgr(frame)
+            while len(self._cache) > self.cache_size:
+                self._cache.popitem(last=False)
+        return self.timestamps[idx], self._cache[idx]
+
+    def close(self) -> None:
+        self._cap.release()
+
+
+def save_on_exit(ann: Annotator, out: Path) -> bool:
+    """Write labels on any exit path; skipped (False) when there are none."""
+    if not ann.events:
+        return False
+    save_gesture_gt(ann.events, out)
+    return True
+
+
 def run_annotator(video: Path, out: Path) -> int:
-    """Interactive loop. Frames are decoded to memory; keys: , . l r u q."""
+    """Interactive loop; labels are saved on q, window close or Ctrl-C."""
     import cv2
 
-    from nextset.sources import VideoFileSource
-
-    frames = [(ts, img) for _, ts, img in VideoFileSource(video)]
-    if not frames:
+    seeker = FrameSeeker(video)
+    if seeker.count == 0:
+        seeker.close()
         raise ValueError(f"no frames in {video}")
     ann = Annotator()
     idx = 0
     win = "annotate (, . step | l stomp_left | r stomp_right | u undo | q save+quit)"
-    while True:
-        ts, img = frames[idx]
-        view = img.copy()
-        text = f"t={ts:.3f}s  frame {idx + 1}/{len(frames)}  n={len(ann.events)}  last={ann.last_label}"
-        cv2.putText(view, text, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-        cv2.imshow(win, view)
-        k = cv2.waitKey(0) & 0xFF
-        action = ann.handle_key(chr(k) if k < 128 else "", ts)
-        if action == "prev":
-            idx = max(0, idx - 1)
-        elif action == "next":
-            idx = min(len(frames) - 1, idx + 1)
-        elif action == "save":
-            break
-    cv2.destroyAllWindows()
-    save_gesture_gt(ann.events, out)
-    print(f"saved {len(ann.events)} events -> {out}")
+    try:
+        while True:
+            ts, img = seeker.get(idx)
+            view = img.copy()
+            text = f"t={ts:.3f}s  frame {idx + 1}/{seeker.count}  n={len(ann.events)}  last={ann.last_label}"
+            cv2.putText(view, text, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+            cv2.imshow(win, view)
+            k = cv2.waitKey(100)
+            if cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:
+                break
+            if k < 0:
+                continue
+            action = ann.handle_key(chr(k & 0xFF) if (k & 0xFF) < 128 else "", ts)
+            if action == "prev":
+                idx = max(0, idx - 1)
+            elif action == "next":
+                idx = min(seeker.count - 1, idx + 1)
+            elif action == "save":
+                break
+    finally:
+        seeker.close()
+        cv2.destroyAllWindows()
+        if save_on_exit(ann, out):
+            print(f"saved {len(ann.events)} events -> {out}")
     return len(ann.events)
