@@ -23,14 +23,10 @@ class GestureResult:
     latency_p95_s: float
 
 
-def compute_gesture_metrics(
-    gt: list[GestureEvent],
-    pred: list[GestureEvent],
-    duration_s: float,
-    tolerance_s: float = 0.5,
-) -> GestureResult:
-    if duration_s <= 0:
-        raise ValueError("duration_s must be > 0")
+def match_latencies(
+    gt: list[GestureEvent], pred: list[GestureEvent], tolerance_s: float = 0.5
+) -> list[float]:
+    """Greedy one-to-one matching; returns the latency (pred - gt, s) of each true positive."""
     gts = sorted(gt, key=lambda e: e.timestamp)
     used = [False] * len(gts)
     latencies: list[float] = []
@@ -44,6 +40,19 @@ def compute_gesture_metrics(
                 used[i] = True
                 latencies.append(p.timestamp - g.timestamp)
                 break
+    return latencies
+
+
+def compute_gesture_metrics(
+    gt: list[GestureEvent],
+    pred: list[GestureEvent],
+    duration_s: float,
+    tolerance_s: float = 0.5,
+) -> GestureResult:
+    if duration_s <= 0:
+        raise ValueError("duration_s must be > 0")
+    latencies = match_latencies(gt, pred, tolerance_s)
+    gts = gt
     tp = len(latencies)
     fp = len(pred) - tp
     fn = len(gts) - tp

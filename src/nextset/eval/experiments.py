@@ -13,9 +13,11 @@ import pandas as pd
 import yaml
 
 from nextset.config import AppConfig
-from nextset.eval.ground_truth import load_target_gt
+from nextset.eval.gesture_metrics import compute_gesture_metrics, match_latencies
+from nextset.eval.ground_truth import load_gesture_gt, load_target_gt
 from nextset.eval.tracking_metrics import compute_tracking_metrics
 from nextset.pose import load_pose_cache
+from nextset.recognition.base import make_recogniser
 from nextset.sources import VideoFileSource
 from nextset.tracking.target import TargetSelector
 from nextset.tracking.trackers import make_tracker
@@ -163,3 +165,114 @@ def summarise(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df
     return df.groupby(["tracker", "sensor", "condition"]).mean(numeric_only=True).reset_index()
+
+
+def validate_session_split(manifest: pd.DataFrame) -> None:
+    """Raise if any recording session appears under more than one split (leakage)."""
+    n = manifest.groupby("session")["split"].nunique()
+    bad = sorted(str(s) for s in n[n > 1].index)
+    if bad:
+        raise ValueError(f"sessions span more than one split (leakage): {', '.join(bad)}")
+
+
+def _pooled_summary(df: pd.DataFrame, durations: dict, latencies: dict) -> pd.DataFrame:
+    rows = []
+    for name, g in df.groupby("recogniser", sort=False):
+        tp, fp, fn = int(g["tp"].sum()), int(g["fp"].sum()), int(g["fn"].sum())
+        p = tp / (tp + fp) if tp + fp else 0.0
+        r = tp / (tp + fn) if tp + fn else 0.0
+        lat = np.array(latencies[name], dtype=float)
+        rows.append(
+            {
+                "recogniser": name,
+                "tracker": g["tracker"].iloc[0],
+                "clips": len(g),
+                "tp": tp,
+                "fp": fp,
+                "fn": fn,
+                "precision": p,
+                "recall": r,
+                "f1": 2 * p * r / (p + r) if p + r else 0.0,
+                "false_activations_per_min": fp / (durations[name] / 60.0),
+                "missed": fn,
+                "latency_mean_s": float(lat.mean()) if lat.size else 0.0,
+                "latency_p95_s": float(np.percentile(lat, 95)) if lat.size else 0.0,
+                "ms_per_frame_mean": float(g["ms_per_frame_mean"].mean()),
+                "ms_per_frame_p95": float(g["ms_per_frame_p95"].max()),
+            }
+        )
+    return pd.DataFrame(rows)
+
+
+def run_recognition_experiment(
+    manifest: pd.DataFrame,
+    recognisers: list[str],
+    tracker: str,
+    cfg: AppConfig,
+    base_dir: Path = Path("."),
+    cache_dir: Path = Path("data/cache"),
+    results_dir: Path = Path("data/results"),
+) -> pd.DataFrame:
+    """Compare recognisers on test clips. Tracking runs once per clip; all recognisers
+    consume the identical target sequence."""
+    validate_session_split(manifest)
+    base_cfg = cfg.model_copy(update={"tracker": cfg.tracker.model_copy(update={"name": tracker})})
+    tol = cfg.eval.match_tolerance_s
+    rows = []
+    durations = {n: 0.0 for n in recognisers}
+    latencies: dict[str, list[float]] = {n: [] for n in recognisers}
+    for _, row in manifest.iterrows():
+        gt_path = str(row.get("gt_gestures", "")).strip()
+        if str(row["split"]).strip() != "test" or not gt_path or gt_path == "nan":
+            continue
+        gt = load_gesture_gt(_resolve(base_dir, gt_path))
+        targets, ts = targets_for_clip(row, base_cfg, base_dir, cache_dir)
+        if len(ts) == 0:
+            log.warning("skipping %s: no frames", row["clip"])
+            continue
+        interval = float(np.median(np.diff(ts))) if len(ts) > 1 else 0.0
+        duration = float(ts[-1] - ts[0]) + interval
+        if duration <= 0:
+            log.warning("skipping %s: zero duration", row["clip"])
+            continue
+        for name in recognisers:
+            rec = make_recogniser(
+                base_cfg.model_copy(
+                    update={"recogniser": base_cfg.recogniser.model_copy(update={"name": name})}
+                )
+            )
+            pred, ms = [], []
+            for target, t in zip(targets, ts):
+                t0 = time.perf_counter()
+                events = rec.update(target, float(t))
+                ms.append((time.perf_counter() - t0) * 1000.0)
+                pred.extend(events)
+            res = compute_gesture_metrics(gt, pred, duration, tol)
+            durations[name] += duration
+            latencies[name].extend(match_latencies(gt, pred, tol))
+            rows.append(
+                {
+                    "clip": row["clip"],
+                    "recogniser": name,
+                    "tracker": tracker,
+                    "sensor": row["sensor"],
+                    "condition": row["condition"],
+                    **asdict(res),
+                    "ms_per_frame_mean": float(np.mean(ms)),
+                    "ms_per_frame_p95": float(np.percentile(ms, 95)),
+                }
+            )
+    df = pd.DataFrame(rows)
+
+    results_dir = Path(results_dir)
+    results_dir.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+    out = _unique(results_dir / f"recognition_{stamp}.csv")
+    stem = out.stem
+    df.to_csv(out, index=False)
+    summary = _pooled_summary(df, durations, latencies) if not df.empty else df
+    summary.to_csv(results_dir / f"{stem}_summary.csv", index=False)
+    (results_dir / f"{stem}_config.yaml").write_text(
+        yaml.safe_dump(base_cfg.model_dump(), sort_keys=False), encoding="utf-8"
+    )
+    return df

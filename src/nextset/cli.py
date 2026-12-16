@@ -103,7 +103,7 @@ def cmd_train_tcn(args: argparse.Namespace) -> int:
 
     import numpy as np
 
-    from nextset.eval.experiments import _resolve, targets_for_clip
+    from nextset.eval.experiments import _resolve, targets_for_clip, validate_session_split
     from nextset.eval.ground_truth import load_gesture_gt
     from nextset.features import features_from_targets
     from nextset.recognition.tcn import build_windows, train
@@ -114,6 +114,7 @@ def cmd_train_tcn(args: argparse.Namespace) -> int:
         print(f"warning: tcn.window ({tc.window}) != features.window ({cfg.features.window})")
     manifest = Path(args.manifest)
     df = pd.read_csv(manifest, dtype=str, keep_default_na=False)
+    validate_session_split(df)
     sets: dict[str, list] = {"train": [], "val": []}
     for _, row in df.iterrows():
         split = row["split"].strip()
@@ -143,11 +144,45 @@ def cmd_train_tcn(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_rec_exp(sub) -> None:
+    p = sub.add_parser("rec-exp", help="compare gesture recognisers on test clips")
+    p.add_argument("--manifest", default="data/manifest.csv")
+    p.add_argument("--tracker", default="ocsort")
+    p.add_argument("--recognisers", nargs="+", default=["rules", "tcn"])
+    p.add_argument("--config", default="configs/default.yaml")
+    p.add_argument("--cache-dir", default="data/cache")
+    p.add_argument("--results-dir", default="data/results")
+
+
+def cmd_rec_exp(args: argparse.Namespace) -> int:
+    from nextset.eval.experiments import run_recognition_experiment
+
+    manifest = Path(args.manifest)
+    results_dir = Path(args.results_dir)
+    before = set(results_dir.glob("recognition_*_summary.csv")) if results_dir.exists() else set()
+    df = run_recognition_experiment(
+        pd.read_csv(manifest, dtype=str, keep_default_na=False),
+        list(args.recognisers),
+        args.tracker,
+        load_config(Path(args.config)),
+        base_dir=manifest.parent,
+        cache_dir=Path(args.cache_dir),
+        results_dir=results_dir,
+    )
+    if df.empty:
+        print("no test clips with gt_gestures in the manifest")
+        return 1
+    new = sorted(set(results_dir.glob("recognition_*_summary.csv")) - before)
+    print(pd.read_csv(new[-1]).to_string(index=False))
+    return 0
+
+
 SUBCOMMANDS: dict[str, tuple[Callable, Callable]] = {
     "track-exp": (_add_track_exp, cmd_track_exp),
     "cache-poses": (_add_cache_poses, cmd_cache_poses),
     "annotate": (_add_annotate, cmd_annotate),
     "train-tcn": (_add_train_tcn, cmd_train_tcn),
+    "rec-exp": (_add_rec_exp, cmd_rec_exp),
 }
 
 
