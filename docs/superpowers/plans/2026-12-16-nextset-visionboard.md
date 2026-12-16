@@ -6,7 +6,7 @@
 
 **Architecture:** A frame-by-frame pipeline `FrameSource → PoseEstimator (YOLO26 Pose) → Tracker (ByteTrack | OC-SORT | Deep OC-SORT) → TargetSelector → FeatureExtractor → GestureRecogniser (rules | TCN) → ControlEngine → MidiOutput`. Each stage is a small interface in `src/nextset/`. For offline experiments, pose outputs are cached once per clip, so every tracker and recogniser gets **identical inputs**, which is a fairness requirement in the spec. The live mode (`nextset run`) uses the same stage objects and logs per-stage timing.
 
-**Tech Stack:** Python 3.11, `ultralytics` (YOLO26 Pose, `yolo26n-pose.pt`), `boxmot` (ByteTrack / OcSort / DeepOcSort), PyTorch (TCN), OpenCV, NumPy, pandas, `mido` + `python-rtmidi` (MIDI), pydantic + PyYAML (config), pytest.
+**Tech Stack:** Python 3.12 (boxmot and python-rtmidi have no 3.14 wheels), `ultralytics` (YOLO26 Pose, `yolo26n-pose.pt`), `boxmot` (ByteTrack / OcSort / DeepOcSort), PyTorch (TCN), OpenCV, NumPy, pandas, `mido` + `python-rtmidi` (MIDI), pydantic + PyYAML (config), pytest.
 
 **Spec:** `background_text.txt` (NextSet Visionboard – Algorithm and Hardware Selection)
 
@@ -65,6 +65,8 @@ src/nextset/
   eval/experiments.py          # run_tracking_experiment(), run_recognition_experiment()
   cli.py                       # nextset cache-poses | track-exp | train-tcn | rec-exp | run | annotate
 tools/annotate_gestures.py     # keypress gesture-event labeller
+data/footage/                  # gitignored: your own recordings + footage.csv (Task 17)
+src/nextset/eval/footage.py    # own-footage review: annotated video + summary (Task 17)
 tests/                         # mirrors src; unit tests need no weights or camera
 ```
 
@@ -84,7 +86,7 @@ tests/                         # mirrors src; unit tests need no weights or came
   - `GestureEvent(label: str, timestamp: float, confidence: float)`
 - `config.py`: `load_config(path: str | Path) -> AppConfig`. `AppConfig` has sections `pose`, `tracker`, `target`, `features`, `rules`, `tcn`, `midi`, `mapping_path`.
 
-- [ ] **Step 1:** `git init`. Create a venv (`py -3.11 -m venv .venv`) and `pyproject.toml` with src layout, the deps above, `[project.scripts] nextset = "nextset.cli:main"`, and pytest markers `slow` (needs weights) and `hardware` (needs camera/MIDI). `.gitignore` covers `data/`, `*.pt`, `.venv/`.
+- [ ] **Step 1:** (Repo already exists.) Create a venv (`py -3.12 -m venv .venv`) and `pyproject.toml` with src layout, the deps above, `[project.scripts] nextset = "nextset.cli:main"`, and pytest markers `slow` (needs weights), `hardware` (needs camera/MIDI) and `footage` (needs your own videos, see Task 17). `.gitignore` covers `data/`, `*.pt`, `.venv/`.
 - [ ] **Step 2: Write failing tests** in `tests/test_config.py`:
   - `test_default_config_loads`: `cfg = load_config("configs/default.yaml")`, then `cfg.pose.weights == "yolo26n-pose.pt"`, `cfg.tracker.name == "ocsort"`, `cfg.features.min_kp_conf == 0.3`.
   - `test_unknown_tracker_rejected`: a YAML with `tracker: {name: sort9000}` raises `pydantic.ValidationError` (`name` is `Literal["bytetrack","ocsort","deepocsort"]`).
@@ -336,6 +338,48 @@ tests/                         # mirrors src; unit tests need no weights or came
 - [ ] **Step 1: Failing tests:** interpolation is correct between samples and gives None beyond 0.2 s. The homography round-trips the 4 calibration points (< 1 px). Selector + hint picks the person whose feet are nearest the projected UWB point when two people are present.
 - [ ] **Step 2–4:** fail → implement → pass. Commit `feat: UWB position hint and hardware condition summary`.
 
+### Task 17: Testing on your own footage
+
+**Purpose:** Run the full system on your real recordings (rehearsals, gigs, phone or webcam clips) as well as synthetic tests. This shows how it behaves in practice and gives the dissertation qualitative evidence: annotated videos and per-clip summaries. It needs no ground truth. If a clip is also annotated (Tasks 6/9), it can be added to `data/manifest.csv` for the quantitative experiments.
+
+**Files:** Create `src/nextset/eval/footage.py`, add a `review-footage` subcommand to `src/nextset/cli.py`, create `tests/eval/test_footage.py` and `tests/test_own_footage.py`, and add a "Recording your own footage" section to `docs/daw-setup.md`.
+
+**Interfaces:**
+- Consumes: `VideoFileSource`, `PoseEstimator`, `make_tracker`, `TargetSelector`, `make_recogniser`, `ControlEngine` (Tasks 2–14). No MIDI device is needed: messages are collected, not sent.
+- `data/footage/footage.csv` (gitignored) has columns `clip,video,notes,expected_gestures`. `expected_gestures` is optional: a count, or a `;`-separated list of `label@seconds` (e.g. `stomp_right@12.4;stomp_left@30.1`).
+- `FootageSummary` dataclass: `clip, frames, duration_s, fps, person_frames_pct, target_frames_pct, target_id_changes, longest_target_loss_s, events: list[GestureEvent], midi_messages: int, ms_per_frame_mean, ms_per_frame_p95, pct_frames_under_100ms`.
+- `review_clip(video: Path, cfg: AppConfig, out_dir: Path, tracker: str | None = None, recogniser: str | None = None, render: bool = True) -> FootageSummary`.
+  - The target is initialised to the largest person in the first frame that has a detection.
+  - With `render=True` it writes `out_dir/<clip>_annotated.mp4`: all tracks drawn thin, the target thick with its id, ankle keypoints, a gesture label flashed for 0.5 s at each event, and a live ms/frame readout.
+  - It always writes `out_dir/<clip>_events.csv` (`label,timestamp,confidence`) and `out_dir/<clip>_summary.json`.
+- `review_footage(index_csv: Path, cfg: AppConfig, out_root: Path, trackers: list[str], recognisers: list[str]) -> pd.DataFrame` runs every clip × tracker × recogniser combination. Output goes to `data/results/footage_<timestamp>/` (one folder per run, never overwritten) plus `summary.csv`. When `expected_gestures` lists timestamps, it also fills `compute_gesture_metrics` columns (Task 9, tolerance from config).
+- CLI: `nextset review-footage [--index data/footage/footage.csv | --video path.mp4] [--trackers ocsort ...] [--recognisers rules ...] [--no-render]`.
+
+- [ ] **Step 1: Failing tests** in `tests/eval/test_footage.py` (synthetic, always run). Write a 60-frame 30 fps video to `tmp_path` and use a stub pose estimator that returns one moving person, plus a stub recogniser that fires at frame 30.
+  - `test_review_clip_outputs`: `_annotated.mp4` (60 frames), `_events.csv` (1 row) and `_summary.json` all exist. `person_frames_pct == 100.0` and `len(events) == 1`.
+  - `test_target_loss_measured`: the stub returns no person on frames 20–34 (15 frames), giving `longest_target_loss_s ≈ 0.5` (abs 0.05) and `target_frames_pct == 75.0`.
+  - `test_expected_gestures_scored`: `expected_gestures="stomp_right@1.0"` and the stub fires `stomp_right` at frame 30 (t=1.0), giving tp 1, fp 0.
+  - `test_corrupt_or_missing_video_reported`: a missing path gives a summary row with an `error` column set. The batch continues to the next clip and does not raise.
+- [ ] **Step 2: Own-footage test** in `tests/test_own_footage.py`, marked `@pytest.mark.footage` and `slow`. It is parametrised over `data/footage/footage.csv` rows (path overridable with env `NEXTSET_FOOTAGE_DIR`), and the whole module is skipped with a clear reason when no index exists. Per clip, with real YOLO26 + `ocsort` + `rules`, assert:
+  - the run completes without exceptions;
+  - `person_frames_pct ≥ 50` (failing means the camera angle or lighting is unusable, which is useful to know);
+  - if `expected_gestures` is a count, `abs(len(events) − count) ≤ max(1, 0.2 × count)`.
+
+  The annotated output goes to `data/results/footage_pytest/` for visual inspection.
+- [ ] **Step 3:** Run `python -m pytest tests/eval/test_footage.py -v`. Expected: FAIL.
+- [ ] **Step 4:** Implement `footage.py` and the CLI subcommand. Reuse the `Pipeline` stage objects (Task 15) with a collecting MIDI sink. Do not duplicate the per-frame loop.
+- [ ] **Step 5:** Run the synthetic tests. Expected: PASS. Then run `python -m pytest -m footage -v` on at least one real clip and confirm PASS, or a clean skip if no footage exists yet. Commit `feat: own-footage review tool and tests`.
+
+**Recording guidance (goes in `docs/daw-setup.md`):**
+- Record 720p or 1080p at 30 fps or more, with the camera fixed at stage-front, roughly chest height, and the whole body including feet in frame.
+- Keep clips 1–3 minutes long. Cover:
+  - normal playing with no gestures (to measure false activations);
+  - deliberate stomps, either noted in `expected_gestures` or said out loud on the recording for later labelling;
+  - another person walking across;
+  - stepping out of frame and back;
+  - different lighting (bright, dim, coloured or strobe), plus thermal versions if the camera is available.
+- Name files `<session>_<condition>_<nn>.mp4` so they can be promoted into `data/manifest.csv` later.
+
 ---
 
 ## Experiment workflow (how the tasks map to the spec's stages)
@@ -346,6 +390,7 @@ tests/                         # mirrors src; unit tests need no weights or came
 | 2 Recognition | `nextset annotate` → `nextset train-tcn` → `nextset rec-exp --tracker <stage-1 winner> --recognisers rules tcn` | 8–13 |
 | 3 Hardware | record the same routines per `sensor`/`condition` → `track-exp` → `summarise_by_condition` | 2, 7, 16 |
 | 4 Integration | `nextset run` with the chosen config, timing log + MIDI reliability (sent vs expected notes over a scripted performance) | 14, 15 |
+| Own footage (any stage) | `nextset review-footage --index data/footage/footage.csv` → annotated videos + summary; `pytest -m footage` | 17 |
 
 **Open decisions for the author** (they need your input; the defaults above are placeholders):
 - Gesture vocabulary beyond left/right stomp.

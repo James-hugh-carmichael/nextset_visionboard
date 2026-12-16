@@ -24,10 +24,12 @@ Keep every stage swappable via config.
 ## Commands (Windows, PowerShell)
 
 ```powershell
-py -3.11 -m venv .venv; .venv\Scripts\Activate.ps1
+py -3.12 -m venv .venv; .venv\Scripts\Activate.ps1
 pip install -e ".[dev]"
 python -m pytest -m "not slow and not hardware"   # fast unit tests, no weights/camera
 python -m pytest -m slow                           # needs YOLO26 / ReID weights
+python -m pytest -m footage                        # runs on your own videos in data/footage/ (footage.csv)
+nextset review-footage --index data/footage/footage.csv   # annotated videos + summary
 nextset cache-poses --manifest data/manifest.csv
 nextset track-exp --trackers bytetrack ocsort deepocsort
 nextset train-tcn ; nextset rec-exp --tracker ocsort --recognisers rules tcn
@@ -52,7 +54,7 @@ nextset run --source camera:0 --show [--no-midi]
 ## Testing
 
 - TDD. Unit tests use synthetic keypoints and boxes and stub models. They need no weights, camera or MIDI device.
-- Mark tests `@pytest.mark.slow` if they need model weights, and `@pytest.mark.hardware` if they need a camera, MIDI port or UWB kit.
+- Mark tests `@pytest.mark.slow` if they need model weights, `@pytest.mark.hardware` if they need a camera, MIDI port or UWB kit, and `@pytest.mark.footage` if they run on your own recordings (skipped cleanly when `data/footage/footage.csv` is absent).
 
 ## Environment notes
 
