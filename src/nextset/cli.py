@@ -212,12 +212,7 @@ def _make_source(args: argparse.Namespace):
 
 
 def cmd_run(args: argparse.Namespace) -> int:
-    from nextset.control.engine import ControlEngine
-    from nextset.control.mapping import load_mapping
-    from nextset.pipeline import Pipeline
-    from nextset.recognition.base import make_recogniser
-    from nextset.tracking.target import TargetSelector
-    from nextset.tracking.trackers import make_tracker
+    from nextset.pipeline import build_pipeline
 
     cfg = load_config(Path(args.config))
     midi = None
@@ -249,16 +244,8 @@ def cmd_run(args: argparse.Namespace) -> int:
             return 2
     try:
         source = _make_source(args)
-        engine = ControlEngine(load_mapping(cfg.mapping_path))
-        pc = cfg.pose
-        pipe = Pipeline(
-            source=source,
-            pose=PoseEstimator(pc.weights, pc.device, pc.conf, pc.imgsz),
-            tracker=make_tracker(cfg.tracker),
-            selector=TargetSelector.from_config(cfg.target),
-            recogniser=make_recogniser(cfg),
-            engine=engine,
-            midi=midi,
+        pipe = build_pipeline(
+            cfg, source, midi,
             timing_log=Path(args.timing_log) if args.timing_log else Path(
                 f"data/results/timing_{datetime.now():%Y%m%d-%H%M%S}.csv"
             ),
@@ -279,6 +266,46 @@ def cmd_run(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_review_footage(sub) -> None:
+    from nextset.eval.footage import INDEX_FORMAT_HELP
+
+    p = sub.add_parser(
+        "review-footage",
+        help="run the pipeline on your own videos: annotated mp4 + per-clip summary",
+        description=INDEX_FORMAT_HELP,
+    )
+    p.add_argument("--index", default="data/footage/footage.csv", help=INDEX_FORMAT_HELP)
+    p.add_argument("--video", default=None, help="review a single video instead of an index")
+    p.add_argument("--trackers", nargs="+", default=["ocsort"])
+    p.add_argument("--recognisers", nargs="+", default=["rules"])
+    p.add_argument("--no-render", action="store_true", help="skip writing the annotated mp4")
+    p.add_argument("--config", default="configs/default.yaml")
+    p.add_argument("--results-dir", default="data/results")
+
+
+def cmd_review_footage(args: argparse.Namespace) -> int:
+    from nextset.eval.footage import review_footage, review_rows
+
+    cfg = load_config(Path(args.config))
+    trackers, recognisers = list(args.trackers), list(args.recognisers)
+    if args.video:
+        video = Path(args.video)
+        df = review_rows(
+            [{"clip": video.stem, "video": str(video), "notes": "", "expected_gestures": ""}],
+            cfg, Path(args.results_dir), trackers, recognisers,
+            render=not args.no_render,
+        )
+    else:
+        index = Path(args.index)
+        if not index.is_file():
+            print(f"index not found: {index}. Use --video PATH or create it (see --help).", file=sys.stderr)
+            return 2
+        df = review_footage(index, cfg, Path(args.results_dir), trackers, recognisers,
+                            render=not args.no_render)
+    print(df.to_string(index=False))
+    return 1 if df["error"].astype(str).str.len().gt(0).any() else 0
+
+
 SUBCOMMANDS: dict[str, tuple[Callable, Callable]] = {
     "track-exp": (_add_track_exp, cmd_track_exp),
     "cache-poses": (_add_cache_poses, cmd_cache_poses),
@@ -286,6 +313,7 @@ SUBCOMMANDS: dict[str, tuple[Callable, Callable]] = {
     "train-tcn": (_add_train_tcn, cmd_train_tcn),
     "rec-exp": (_add_rec_exp, cmd_rec_exp),
     "run": (_add_run, cmd_run),
+    "review-footage": (_add_review_footage, cmd_review_footage),
 }
 
 

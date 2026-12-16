@@ -245,3 +245,57 @@ def draw_overlay(
     cv2.putText(out, f"{result.timings_ms.get('total', 0.0):.0f} ms/frame", (10, 25),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 255), 2)
     return out
+
+
+def build_pipeline(
+    cfg,
+    source,
+    midi: Any | None = None,
+    tracker=None,
+    recogniser=None,
+    *,
+    pose=None,
+    engine=None,
+    timing_log: Path | None = None,
+    show: bool = False,
+    position_hint_fn: Callable[[float], np.ndarray | None] | None = None,
+) -> Pipeline:
+    """Construct a Pipeline from config. Shared by ``nextset run`` and footage review.
+
+    ``tracker`` / ``recogniser`` may be a name (overrides the config) or a ready object
+    (used as is, e.g. a stub in tests). ``pose`` and ``engine`` may be injected too.
+    """
+    from nextset.control.engine import ControlEngine
+    from nextset.control.mapping import load_mapping
+    from nextset.pose import PoseEstimator
+    from nextset.recognition.base import make_recogniser
+    from nextset.tracking.target import TargetSelector
+    from nextset.tracking.trackers import make_tracker
+
+    if isinstance(tracker, str):
+        cfg = cfg.model_copy(update={"tracker": cfg.tracker.model_copy(update={"name": tracker})})
+    if isinstance(recogniser, str):
+        cfg = cfg.model_copy(
+            update={"recogniser": cfg.recogniser.model_copy(update={"name": recogniser})}
+        )
+    if engine is None:
+        engine = ControlEngine(load_mapping(cfg.mapping_path))
+    if pose is None:
+        pc = cfg.pose
+        pose = PoseEstimator(pc.weights, pc.device, pc.conf, pc.imgsz)
+    if tracker is None or isinstance(tracker, str):
+        tracker = make_tracker(cfg.tracker)
+    if recogniser is None or isinstance(recogniser, str):
+        recogniser = make_recogniser(cfg)
+    return Pipeline(
+        source=source,
+        pose=pose,
+        tracker=tracker,
+        selector=TargetSelector.from_config(cfg.target),
+        recogniser=recogniser,
+        engine=engine,
+        midi=midi,
+        timing_log=timing_log,
+        show=show,
+        position_hint_fn=position_hint_fn,
+    )
