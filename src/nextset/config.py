@@ -23,6 +23,7 @@ class TrackerConfig(_Section):
     reid_weights: str = "osnet_x0_25_msmt17.pt"  # deepocsort only
     device: str = "cpu"  # deepocsort ReID device
     half: bool = False  # deepocsort ReID fp16
+    det_thresh: float = 0.5  # min detection conf; identical for all trackers
 
 
 class TargetConfig(_Section):

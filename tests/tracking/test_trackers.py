@@ -84,3 +84,31 @@ def test_deepocsort_runs_with_image():
             ids.append(out[0].track_id)
     assert len(set(ids)) == 1
     assert tr.update(_frame(12, []), img) == []
+
+
+def test_det_thresh_uniform_fast_trackers():
+    cfg = dict(det_thresh=0.45)
+    for name in ["bytetrack", "ocsort"]:
+        tr = make_tracker(TrackerConfig(name=name, **cfg))
+        assert tr._impl.det_thresh == 0.45
+
+
+def test_default_det_thresh_is_half():
+    assert TrackerConfig().det_thresh == 0.5
+
+
+@pytest.mark.slow
+def test_det_thresh_uniform_all_three():
+    vals = {
+        n: make_tracker(TrackerConfig(name=n))._impl.det_thresh
+        for n in ["bytetrack", "ocsort", "deepocsort"]
+    }
+    assert set(vals.values()) == {0.5}, vals
+
+
+@pytest.mark.parametrize("name", ["bytetrack", "ocsort"])
+def test_low_conf_detection_never_tracked(name):
+    tr = make_tracker(TrackerConfig(name=name))
+    for i in range(15):
+        out = tr.update(_frame(i, [_det(100 + 5 * i, 100, 200 + 5 * i, 300, score=0.4)]), None)
+        assert out == []

@@ -45,7 +45,9 @@ class BoxmotTracker:
             arr = np.zeros((0, 6), dtype=np.float32)
         out = np.asarray(self._impl.update(arr, image))
         tracks: list[TrackedPose] = []
-        for row in out.reshape(-1, out.shape[-1] if out.size else 8):
+        if out.size == 0:
+            return []
+        for row in out.reshape(-1, out.shape[-1]):
             idx = int(row[_DET_IND_COL])
             if not 0 <= idx < len(dets):
                 continue  # predicted/lost track: no detection this frame
@@ -69,5 +71,9 @@ def make_tracker(cfg: TrackerConfig) -> Tracker:
         reid = ReIDConfig(
             cfg.reid_weights, device=cfg.device, precision="fp16" if cfg.half else "fp32"
         )
-        return BoxmotTracker(create_tracker("deepocsort", reid=reid), needs_image=True)
-    return BoxmotTracker(create_tracker(cfg.name))
+        return BoxmotTracker(
+            create_tracker("deepocsort", reid=reid, det_thresh=cfg.det_thresh), needs_image=True
+        )
+    if cfg.name == "bytetrack":  # ByteTrack names its detection threshold track_thresh
+        return BoxmotTracker(create_tracker("bytetrack", track_thresh=cfg.det_thresh))
+    return BoxmotTracker(create_tracker(cfg.name, det_thresh=cfg.det_thresh))
