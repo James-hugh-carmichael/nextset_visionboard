@@ -6,6 +6,8 @@ import csv
 from collections.abc import Callable
 from pathlib import Path
 
+import pandas as pd
+
 from nextset.config import load_config
 from nextset.pose import PoseEstimator, save_pose_cache
 from nextset.sources import VideoFileSource
@@ -48,7 +50,33 @@ def cmd_cache_poses(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_track_exp(sub) -> None:
+    p = sub.add_parser("track-exp", help="compare trackers on cached poses")
+    p.add_argument("--manifest", default="data/manifest.csv")
+    p.add_argument("--trackers", nargs="+", default=["bytetrack", "ocsort", "deepocsort"])
+    p.add_argument("--config", default="configs/default.yaml")
+    p.add_argument("--cache-dir", default="data/cache")
+    p.add_argument("--results-dir", default="data/results")
+
+
+def cmd_track_exp(args: argparse.Namespace) -> int:
+    from nextset.eval.experiments import run_tracking_experiment, summarise
+
+    manifest = Path(args.manifest)
+    df = run_tracking_experiment(
+        pd.read_csv(manifest, dtype=str, keep_default_na=False),
+        list(args.trackers),
+        load_config(Path(args.config)),
+        base_dir=manifest.parent,
+        cache_dir=Path(args.cache_dir),
+        results_dir=Path(args.results_dir),
+    )
+    print(summarise(df).to_string(index=False))
+    return 0
+
+
 SUBCOMMANDS: dict[str, tuple[Callable, Callable]] = {
+    "track-exp": (_add_track_exp, cmd_track_exp),
     "cache-poses": (_add_cache_poses, cmd_cache_poses),
 }
 
