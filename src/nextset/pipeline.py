@@ -63,6 +63,7 @@ class Pipeline:
         timing_log: Path | None = None,
         show: bool = False,
         position_hint_fn: Callable[[float], np.ndarray | None] | None = None,
+        min_kp_conf: float = 0.3,
     ) -> None:
         self.source = source
         self.pose = pose
@@ -74,6 +75,7 @@ class Pipeline:
         self.timing_log = Path(timing_log) if timing_log else None
         self.show = show
         self.position_hint_fn = position_hint_fn
+        self.min_kp_conf = min_kp_conf
         self._target_initialised = False
         self._last_result: FrameResult | None = None
 
@@ -162,7 +164,7 @@ class Pipeline:
         return summary
 
     def _show(self, image: np.ndarray, r: FrameResult, last_gesture) -> bool:
-        cv2.imshow("nextset", draw_overlay(image, r, last_gesture))
+        cv2.imshow("nextset", draw_overlay(image, r, last_gesture, self.min_kp_conf))
         key = cv2.waitKey(1) & 0xFF
         if key == ord("t"):
             big = largest_track(r.tracks)
@@ -219,6 +221,7 @@ def draw_overlay(
     image: np.ndarray,
     result: FrameResult,
     last_gesture: tuple[str, float] | None = None,
+    min_kp_conf: float = 0.3,
 ) -> np.ndarray:
     """Return a copy of ``image`` with tracks, target, ankles, gesture label and ms/frame."""
     out = image.copy()
@@ -238,7 +241,7 @@ def draw_overlay(
                     cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
         for k in (15, 16):  # ankles
             x, y, c = tgt.keypoints[k]
-            if c > 0.3:
+            if c > min_kp_conf:
                 cv2.circle(out, (int(x), int(y)), 5, (0, 0, 255), -1)
     if last_gesture is not None and result.timestamp - last_gesture[1] <= GESTURE_DISPLAY_S:
         cv2.putText(out, last_gesture[0], (10, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.2, (0, 255, 255), 3)
@@ -279,7 +282,7 @@ def build_pipeline(
             update={"recogniser": cfg.recogniser.model_copy(update={"name": recogniser})}
         )
     if engine is None:
-        engine = ControlEngine(load_mapping(cfg.mapping_path))
+        engine = ControlEngine(load_mapping(cfg.mapping_path), cfg.features.min_kp_conf)
     if pose is None:
         pc = cfg.pose
         pose = PoseEstimator(pc.weights, pc.device, pc.conf, pc.imgsz)
@@ -298,4 +301,5 @@ def build_pipeline(
         timing_log=timing_log,
         show=show,
         position_hint_fn=position_hint_fn,
+        min_kp_conf=cfg.features.min_kp_conf,
     )

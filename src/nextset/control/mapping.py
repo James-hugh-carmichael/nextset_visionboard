@@ -22,6 +22,8 @@ class CcAction(_M):
     type: Literal["cc"]
     control: int = Field(ge=0, le=127)
     value: int = Field(ge=0, le=127)
+    # True: alternate value / 0 on each trigger (state per channel+control).
+    toggle: bool = False
 
 
 class ProgramAction(_M):

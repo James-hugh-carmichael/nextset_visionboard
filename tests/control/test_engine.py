@@ -187,3 +187,43 @@ def test_all_mapping_files_load():
     assert len(files) >= 2
     for f in files:
         assert load_mapping(f).gestures
+
+
+def test_note_retrigger_before_off_emits_off_first_and_keeps_second_note():
+    m = mapping(
+        position=None,
+        cooldown_s=0.1,
+        gestures={"stomp_right": {"type": "note", "note": 60, "velocity": 100, "duration_s": 0.5}},
+    )
+    eng = ControlEngine(m)
+    a = eng.handle([ev("stomp_right", 1.0)], target(), SIZE, 1.0)
+    b = eng.handle([ev("stomp_right", 1.2)], target(), SIZE, 1.2)
+    assert [x.type for x in a] == ["note_on"]
+    assert [x.type for x in b] == ["note_off", "note_on"]
+    assert eng.handle([], target(), SIZE, 1.6) == []
+    off = eng.handle([], target(), SIZE, 1.7)
+    assert [x.type for x in off] == ["note_off"]
+    assert eng.flush() == []
+
+
+def test_cc_toggle_alternates_value():
+    m = mapping(
+        position=None,
+        cooldown_s=0.0,
+        gestures={"stomp_left": {"type": "cc", "control": 80, "value": 127, "toggle": True}},
+    )
+    eng = ControlEngine(m)
+    vals = [eng.handle([ev("stomp_left", t)], target(), SIZE, t)[0].value for t in (1.0, 2.0, 3.0)]
+    assert vals == [127, 0, 127]
+
+
+def test_cc_momentary_default_always_value():
+    eng = ControlEngine(mapping(position=None, cooldown_s=0.0))
+    vals = [eng.handle([ev("stomp_left", t)], target(), SIZE, t)[0].value for t in (1.0, 2.0)]
+    assert vals == [127, 127]
+
+
+def test_hip_conf_threshold_from_constructor():
+    eng = ControlEngine(mapping(), min_kp_conf=0.8)
+    out = eng.handle([], target(hip_x=500.0, hip_conf=0.5, bbox_cx=100.0), SIZE, 1.0)
+    assert out[0].value == round(100 / 1000 * 127)
