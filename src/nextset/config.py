@@ -1,0 +1,64 @@
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict
+
+
+class _Section(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class PoseConfig(_Section):
+    weights: str = "yolo26n-pose.pt"
+    conf: float = 0.25
+    device: str = "cpu"
+    imgsz: int = 640
+
+
+class TrackerConfig(_Section):
+    name: Literal["bytetrack", "ocsort", "deepocsort"] = "ocsort"
+
+
+class TargetConfig(_Section):
+    pass
+
+
+class FeaturesConfig(_Section):
+    min_kp_conf: float = 0.3
+
+
+class RecogniserConfig(_Section):
+    name: Literal["rules", "tcn"] = "rules"
+
+
+class RulesConfig(_Section):
+    pass
+
+
+class TcnConfig(_Section):
+    pass
+
+
+class MidiConfig(_Section):
+    port: str = "loopMIDI Port"
+
+
+class AppConfig(_Section):
+    pose: PoseConfig = PoseConfig()
+    tracker: TrackerConfig = TrackerConfig()
+    target: TargetConfig = TargetConfig()
+    features: FeaturesConfig = FeaturesConfig()
+    recogniser: RecogniserConfig = RecogniserConfig()
+    rules: RulesConfig = RulesConfig()
+    tcn: TcnConfig = TcnConfig()
+    midi: MidiConfig = MidiConfig()
+    mapping_path: str = "configs/mapping.example.yaml"
+
+
+def load_config(path: str | Path) -> AppConfig:
+    with open(path, encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+    return AppConfig.model_validate(data)

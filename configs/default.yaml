@@ -1,0 +1,17 @@
+pose:
+  weights: yolo26n-pose.pt
+  conf: 0.25
+  device: cpu
+  imgsz: 640
+tracker:
+  name: ocsort
+target: {}
+features:
+  min_kp_conf: 0.3
+recogniser:
+  name: rules
+rules: {}
+tcn: {}
+midi:
+  port: loopMIDI Port
+mapping_path: configs/mapping.example.yaml
