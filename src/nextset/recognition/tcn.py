@@ -156,7 +156,9 @@ def train(
     val_sets: list[tuple[np.ndarray, np.ndarray]],
     cfg: TcnConfig,
     out: Path,
+    extra_meta: dict | None = None,
 ) -> dict:
+    """Train and save the best checkpoint. ``extra_meta`` (tracker, features settings) is stored in it."""
     tr = _concat(train_sets)
     if tr is None:
         raise ValueError("no training windows")
@@ -193,6 +195,7 @@ def train(
                 "dropout": float(cfg.dropout),
                 "val_macro_f1": float(f1),
                 "epoch": int(epoch),
+                **(extra_meta or {}),
             },
             out_p,
         )

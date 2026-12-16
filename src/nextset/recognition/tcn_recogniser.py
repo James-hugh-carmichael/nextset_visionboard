@@ -8,6 +8,7 @@ to a per-class cooldown measured from the emission time.
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -17,6 +18,8 @@ import torch
 from nextset.features import FeatureBuffer
 from nextset.recognition.tcn import load_tcn
 from nextset.types import GestureEvent
+
+log = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from torch import nn
@@ -71,6 +74,15 @@ class TcnRecogniser:
         )
 
     def _init(self, model, meta, threshold, consecutive, cooldown_s, device, max_gap_s, min_conf):
+        # The checkpoint's feature settings win: the model was trained with them.
+        for key, runtime in (("min_kp_conf", min_conf), ("max_gap_s", max_gap_s)):
+            if key in meta and not np.isclose(float(meta[key]), float(runtime)):
+                log.warning(
+                    "runtime features.%s=%s differs from checkpoint's %s; using the checkpoint's",
+                    key, runtime, meta[key],
+                )
+        min_conf = float(meta.get("min_kp_conf", min_conf))
+        max_gap_s = float(meta.get("max_gap_s", max_gap_s))
         self.threshold = threshold
         self.consecutive = consecutive
         self.cooldown_s = cooldown_s

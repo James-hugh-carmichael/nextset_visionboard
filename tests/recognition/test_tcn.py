@@ -209,6 +209,18 @@ def test_cli_train_tcn_smoke(tmp_path, capsys):
     cfg.write_text("tcn:\n  window: 8\n  channels: [8]\n  epochs: 2\n  batch: 16\n")
     out = tmp_path / "m.pt"
     rc = main(["train-tcn", "--manifest", str(tmp_path / "manifest.csv"), "--config", str(cfg),
-               "--cache-dir", str(cache), "--out", str(out)])
+               "--cache-dir", str(cache), "--out", str(out), "--tracker", "ocsort"])
     assert rc == 0 and out.exists() and (tmp_path / "m.pt.history.json").exists()
     assert "class counts" in capsys.readouterr().out
+    from nextset.recognition.tcn import load_tcn as _load
+
+    _, meta = _load(out)
+    assert meta["tracker"] == "ocsort" and meta["min_kp_conf"] == 0.3 and meta["max_gap_s"] == 0.2
+
+
+def test_train_stores_extra_meta(tmp_path):
+    cfg = TcnConfig(window=8, channels=[8], epochs=1, batch=16, classes=CLASSES)
+    out = tmp_path / "m.pt"
+    train([_train_sets(30)], [], cfg, out, extra_meta={"tracker": "bytetrack", "min_kp_conf": 0.4, "max_gap_s": 0.1})
+    _, meta = load_tcn(out)
+    assert meta["tracker"] == "bytetrack" and meta["min_kp_conf"] == pytest.approx(0.4)

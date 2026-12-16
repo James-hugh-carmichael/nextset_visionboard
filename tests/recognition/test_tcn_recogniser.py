@@ -160,3 +160,18 @@ def test_make_recogniser_tcn_uses_checkpoint_window(tmp_path):
     assert rec.classes == CLASSES
     for i in range(15):
         rec.update(_pose(), i / 30.0)  # runs real model end to end
+
+
+def test_checkpoint_feature_settings_win_and_warn_on_mismatch(caplog):
+    meta = {"classes": CLASSES, "window": W, "min_kp_conf": 0.5, "max_gap_s": 0.1}
+    with caplog.at_level("WARNING"):
+        rec = TcnRecogniser.from_model(StubModel([np.array([0.9, 0.05, 0.05])]), meta, min_conf=0.3, max_gap_s=0.2)
+    assert "min_kp_conf" in caplog.text and "max_gap_s" in caplog.text
+    assert rec._buffer.min_conf == 0.5 and rec._buffer.max_gap_s == 0.1
+
+
+def test_matching_checkpoint_feature_settings_do_not_warn(caplog):
+    meta = {"classes": CLASSES, "window": W, "min_kp_conf": 0.3, "max_gap_s": 0.2}
+    with caplog.at_level("WARNING"):
+        TcnRecogniser.from_model(StubModel([np.array([0.9, 0.05, 0.05])]), meta, min_conf=0.3, max_gap_s=0.2)
+    assert caplog.text == ""

@@ -99,6 +99,10 @@ def _add_train_tcn(sub) -> None:
     p.add_argument("--config", default="configs/default.yaml")
     p.add_argument("--cache-dir", default="data/cache")
     p.add_argument("--out", default=None, help="default: tcn.model_path from config")
+    p.add_argument(
+        "--tracker", choices=["bytetrack", "ocsort", "deepocsort"], default=None,
+        help="tracker producing the training target sequence (default: tracker.name from config)",
+    )
 
 
 def cmd_train_tcn(args: argparse.Namespace) -> int:
@@ -112,6 +116,8 @@ def cmd_train_tcn(args: argparse.Namespace) -> int:
     from nextset.recognition.tcn import build_windows, train
 
     cfg = load_config(Path(args.config))
+    if args.tracker:
+        cfg = cfg.model_copy(update={"tracker": cfg.tracker.model_copy(update={"name": args.tracker})})
     tc = cfg.tcn
     if tc.window != cfg.features.window:
         print(f"warning: tcn.window ({tc.window}) != features.window ({cfg.features.window})")
@@ -140,7 +146,12 @@ def cmd_train_tcn(args: argparse.Namespace) -> int:
         counts = {c: int(np.sum(ys == i)) for i, c in enumerate(tc.classes)}
         print(f"{split} class counts: {counts}")
     out = Path(args.out) if args.out else Path(tc.model_path)
-    hist = train(sets["train"], sets["val"], tc, out)
+    meta = {
+        "tracker": cfg.tracker.name,
+        "min_kp_conf": float(cfg.features.min_kp_conf),
+        "max_gap_s": float(cfg.features.max_gap_s),
+    }
+    hist = train(sets["train"], sets["val"], tc, out, extra_meta=meta)
     out.with_name(out.name + ".history.json").write_text(json.dumps(hist, indent=2), encoding="utf-8")
     best = hist["best_val_macro_f1"]
     print(f"saved {out}; val macro-F1: {'n/a (no val set)' if best is None else f'{best:.3f}'}")
