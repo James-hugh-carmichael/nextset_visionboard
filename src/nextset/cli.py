@@ -12,13 +12,13 @@ import pandas as pd
 
 from nextset.config import load_config
 from nextset.control.midi_out import MidiOutput, MidiPortNotFound
-from nextset.pose import PoseEstimator, save_pose_cache
+from nextset.pose import PoseEstimator, pose_meta, save_pose_cache
 from nextset.sources import VideoFileSource
 
 
 def cache_clip(est: PoseEstimator, video: Path, out: Path) -> int:
     frames = [est.estimate(i, ts, img) for i, ts, img in VideoFileSource(video)]
-    save_pose_cache(frames, out)
+    save_pose_cache(frames, out, pose_meta(est))
     return len(frames)
 
 

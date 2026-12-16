@@ -1,11 +1,24 @@
 """YOLO26 Pose estimator and per-clip pose cache (.npz, no pickle)."""
 from __future__ import annotations
 
+import logging
+from importlib import metadata
 from pathlib import Path
 
 import numpy as np
 
+from nextset.config import PoseConfig
 from nextset.types import FramePoses, PoseDetection
+
+
+log = logging.getLogger(__name__)
+
+
+def _ultralytics_version() -> str:
+    try:
+        return metadata.version("ultralytics")
+    except metadata.PackageNotFoundError:
+        return "unknown"
 
 
 class PoseEstimator:
@@ -13,6 +26,7 @@ class PoseEstimator:
         from ultralytics import YOLO
 
         self.model = YOLO(weights)
+        self.weights = weights
         self.device = device
         self.conf = conf
         self.imgsz = imgsz
@@ -32,7 +46,8 @@ class PoseEstimator:
         return FramePoses(frame_idx, float(timestamp), (int(w), int(h)), dets)
 
 
-def save_pose_cache(frames: list[FramePoses], path: Path) -> None:
+def save_pose_cache(frames: list[FramePoses], path: Path, meta: dict | None = None) -> None:
+    """Write the cache. ``meta`` (weights, conf, imgsz, ultralytics) is stored as provenance."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     counts = np.array([len(f.detections) for f in frames], dtype=np.int64)
@@ -47,11 +62,46 @@ def save_pose_cache(frames: list[FramePoses], path: Path) -> None:
         bbox=np.array([d.bbox for d in dets], dtype=np.float32).reshape(-1, 4),
         score=np.array([d.score for d in dets], dtype=np.float32),
         keypoints=np.array([d.keypoints for d in dets], dtype=np.float32).reshape(-1, 17, 3),
+        **{f"meta_{k}": np.array(v) for k, v in (meta or {}).items()},
     )
 
 
-def load_pose_cache(path: Path) -> list[FramePoses]:
-    with np.load(Path(path), allow_pickle=False) as z:
+def pose_meta(est: PoseEstimator) -> dict:
+    return {
+        "weights": str(est.weights),
+        "conf": float(est.conf),
+        "imgsz": int(est.imgsz),
+        "ultralytics": _ultralytics_version(),
+    }
+
+
+def _check_meta(z, path: Path, expected: PoseConfig) -> None:
+    if "meta_weights" not in z.files:
+        log.warning("pose cache %s has no provenance metadata; cannot verify it matches the config", path)
+        return
+    got = {
+        "weights": str(z["meta_weights"]),
+        "conf": float(z["meta_conf"]),
+        "imgsz": int(z["meta_imgsz"]),
+    }
+    want = {"weights": expected.weights, "conf": float(expected.conf), "imgsz": int(expected.imgsz)}
+    bad = [
+        f"{k}: cache={got[k]!r} config={want[k]!r}"
+        for k in want
+        if (not np.isclose(got[k], want[k]) if k == "conf" else got[k] != want[k])
+    ]
+    if bad:
+        raise ValueError(
+            f"pose cache {path} was made with different pose settings ({'; '.join(bad)}). "
+            "Re-run `nextset cache-poses --force` so all compared runs share one pose config."
+        )
+
+
+def load_pose_cache(path: Path, expected: PoseConfig | None = None) -> list[FramePoses]:
+    path = Path(path)
+    with np.load(path, allow_pickle=False) as z:
+        if expected is not None:
+            _check_meta(z, path, expected)
         idx, ts, size, off = z["frame_idx"], z["timestamp"], z["image_size"], z["offsets"]
         bbox, score, kps = z["bbox"], z["score"], z["keypoints"]
     frames = []

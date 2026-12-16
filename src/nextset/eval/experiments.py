@@ -110,7 +110,7 @@ def targets_for_clip(
     Uses ``cfg.tracker`` over the cached poses. The selector is initialised from the first
     visible ``gt_track`` bbox, else the largest-area detection in the first frame with any.
     """
-    poses = load_pose_cache(Path(cache_dir) / f"{row['clip']}.poses.npz")
+    poses = load_pose_cache(Path(cache_dir) / f"{row['clip']}.poses.npz", cfg.pose)
     init = None
     gt_track = row.get("gt_track")
     if gt_track is not None and not pd.isna(gt_track) and str(gt_track).strip():
@@ -152,7 +152,7 @@ def run_tracking_experiment(
         tid = row.get("gt_target_id", 1)
         tid = 1 if pd.isna(tid) or str(tid).strip() == "" else int(tid)
         gt = load_target_gt(_resolve(base_dir, str(gt_track)), tid)
-        poses = load_pose_cache(Path(cache_dir) / f"{row['clip']}.poses.npz")
+        poses = load_pose_cache(Path(cache_dir) / f"{row['clip']}.poses.npz", cfg.pose)
         hint_fn = _row_hint_fn(row, cfg, base_dir)
         for name in trackers:
             video = _resolve(base_dir, str(row["video"])) if name == "deepocsort" else None

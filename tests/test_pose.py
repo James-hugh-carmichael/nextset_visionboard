@@ -66,3 +66,50 @@ def test_estimator_on_blank_image():
     fp = est.estimate(3, 0.5, np.zeros((480, 640, 3), np.uint8))
     assert fp.detections == []
     assert fp.image_size == (640, 480) and fp.frame_idx == 3
+
+
+def _meta(**kw):
+    m = {"weights": "yolo26n-pose.pt", "conf": 0.25, "imgsz": 640, "ultralytics": "8.4.0"}
+    m.update(kw)
+    return m
+
+
+def test_cache_provenance_roundtrip_and_match(tmp_path):
+    from nextset.config import PoseConfig
+
+    path = tmp_path / "m.npz"
+    save_pose_cache([FramePoses(0, 0.0, (4, 3), [])], path, _meta())
+    assert load_pose_cache(path, PoseConfig())[0].frame_idx == 0
+
+
+@pytest.mark.parametrize("field,value", [("weights", "other.pt"), ("conf", 0.5), ("imgsz", 960)])
+def test_cache_provenance_mismatch_raises(tmp_path, field, value):
+    from nextset.config import PoseConfig
+
+    path = tmp_path / "m.npz"
+    save_pose_cache([FramePoses(0, 0.0, (4, 3), [])], path, _meta(**{field: value}))
+    with pytest.raises(ValueError, match="cache-poses --force"):
+        load_pose_cache(path, PoseConfig())
+
+
+def test_cache_without_metadata_warns_not_fails(tmp_path, caplog):
+    from nextset.config import PoseConfig
+
+    path = tmp_path / "old.npz"
+    save_pose_cache([FramePoses(0, 0.0, (4, 3), [])], path)
+    with caplog.at_level("WARNING"):
+        assert len(load_pose_cache(path, PoseConfig())) == 1
+    assert "no provenance" in caplog.text
+
+
+def test_cache_clip_stores_estimator_meta(tmp_path, monkeypatch):
+    from nextset import cli
+
+    class Est:
+        weights, conf, imgsz = "w.pt", 0.3, 320
+
+    monkeypatch.setattr(cli, "VideoFileSource", lambda v: iter([]))
+    out = tmp_path / "c.npz"
+    cli.cache_clip(Est(), tmp_path / "v.mp4", out)
+    with np.load(out) as z:
+        assert str(z["meta_weights"]) == "w.pt" and int(z["meta_imgsz"]) == 320
