@@ -3,6 +3,11 @@
 Per side a state machine GROUNDED -> LIFTED -> GROUNDED runs on the normalised
 ankle y (image y grows downward, so a raised foot has a *smaller* y) and the
 ankle's vertical velocity (positive = moving down) from `extract_features`.
+
+Landing is one-sided: `land_tol` is how far *above* baseline (in torso lengths)
+the ankle may still be and count as landed, i.e. landed when
+y >= baseline - land_tol. Overshooting below the baseline also counts, because a
+fast stomp can move more than the tolerance in a single frame.
 """
 from __future__ import annotations
 
@@ -126,7 +131,7 @@ class RuleBasedStompRecogniser:
             return None
         if vy >= cfg.min_down_speed:
             side.fast_seen = True
-        if abs(y - base) <= cfg.land_tol:
+        if y >= base - cfg.land_tol:
             fast = side.fast_seen
             side.clear_state()
             if fast and t >= side.cooldown_until:
