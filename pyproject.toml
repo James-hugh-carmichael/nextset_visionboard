@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nextset"
+version = "0.1.0"
+description = "NextSet Visionboard: stage tracking and gesture-to-MIDI pipeline"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "torch",
+    "ultralytics",
+    "boxmot==26.0.0",
+    "opencv-python",
+    "numpy",
+    "pandas",
+    "mido",
+    "python-rtmidi",
+    "pydantic>=2",
+    "pyyaml",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[project.scripts]
+nextset = "nextset.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "slow: needs model weights (YOLO26 / ReID)",
+    "hardware: needs a camera, MIDI port or UWB kit",
+    "footage: needs your own videos in data/footage/ (see Task 17)",
+]

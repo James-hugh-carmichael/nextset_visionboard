@@ -1,0 +1,9 @@
+# MIDI mapping. Gesture labels come from the recogniser.
+channel: 0            # 0-15 (shown as 1-16 in most DAWs)
+gestures:
+  stomp_right: {type: note, note: 60, velocity: 100, duration_s: 0.05}
+  stomp_left:  {type: cc, control: 80, value: 127}
+  # also {type: program, program: 3}
+position:
+  x_cc: {control: 1, min_delta: 2}   # target hip-centre x / image width -> 0..127
+cooldown_s: 0.3       # per-gesture minimum time between sends

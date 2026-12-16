@@ -1,0 +1,56 @@
+pose:
+  weights: yolo26n-pose.pt
+  conf: 0.25
+  device: cpu
+  imgsz: 640
+tracker:
+  name: ocsort
+  reid_weights: osnet_x0_25_msmt17.pt
+  device: cpu
+  half: false
+  det_thresh: 0.5
+target:
+  reacquire_gate: 0.75
+  lost_timeout_s: 3.0
+  init_iou: 0.3
+features:
+  min_kp_conf: 0.3
+  window: 32
+  max_gap_s: 0.2
+recogniser:
+  name: rules
+rules:
+  baseline_s: 2.0
+  lift_thresh: 0.15
+  land_tol: 0.05
+  min_down_speed: 1.5
+  max_stomp_s: 0.6
+  cooldown_s: 0.4
+tcn:
+  window: 32
+  classes: [none, stomp_left, stomp_right]
+  channels: [64, 64, 64]
+  kernel: 3
+  dropout: 0.2
+  epochs: 50
+  lr: 1.0e-3
+  batch: 64
+  label_horizon_s: 0.2
+  patience: 10
+  seed: 0
+  model_path: data/models/tcn.pt
+  threshold: 0.7
+  consecutive: 2
+  cooldown_s: 0.4
+  device: cpu
+midi:
+  port: loopMIDI Port
+eval:
+  match_tolerance_s: 0.5
+uwb:
+  enabled: false
+  csv: ""
+  calibration: ""
+  offset_s: 0.0
+  max_age_s: 0.2
+mapping_path: configs/mapping.example.yaml

@@ -1,0 +1,14 @@
+# Mapping for Cakewalk via a loopMIDI port (see docs/daw-setup.md).
+# One-shot triggers use notes; toggles and position use CCs 80-83, which
+# Cakewalk's MIDI learn / Remote Control (ACT) can bind.
+channel: 0
+gestures:
+  # One-shot: right stomp plays middle C briefly (e.g. trigger a sample/clip).
+  stomp_right: {type: note, note: 60, velocity: 100, duration_s: 0.05}
+  # Toggle: left stomp alternates CC 80 between 127 and 0. Bind it in Cakewalk to e.g. record/loop toggle.
+  stomp_left: {type: cc, control: 80, value: 127, toggle: true}
+position:
+  # Continuous: performer's horizontal stage position -> CC 81 (0 = left edge, 127 = right edge).
+  # CC 82 and 83 are reserved for future toggles.
+  x_cc: {control: 81, min_delta: 2}
+cooldown_s: 0.3
