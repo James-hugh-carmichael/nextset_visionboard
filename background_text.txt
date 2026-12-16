@@ -1,0 +1,310 @@
+NextSet Visionboard – Algorithm and Hardware Selection
+1. Overview
+The purpose of this investigation is to select suitable computer vision, tracking and gesture-recognition algorithms for the NextSet Visionboard system. The application aims to identify a guitarist's position and movements during a live performance and translate intentional actions into MIDI commands.
+The main technical requirements are:
+Low latency: the system must respond quickly enough for live musical performance.
+Tracking reliability: it must maintain the identity and position of the designated guitarist, including during rapid movement and temporary occlusion.
+Gesture recognition: it must distinguish deliberate control gestures from normal movements associated with playing guitar.
+Computational efficiency: the system should ideally operate on reasonably accessible hardware rather than requiring an expensive GPU.
+Environmental robustness: it should remain functional under changing stage lighting and other challenging conditions.
+The investigation considers three main algorithmic stages: pose estimation, object tracking and gesture recognition. Hardware configurations are also considered, particularly RGB, infrared and UWB-assisted positioning.
+The proposed primary pipeline is YOLO26 Pose + OC-SORT + TCN. However, rather than assuming this combination is optimal, the project will compare alternative tracking and recognition methods experimentally.
+
+2. Pose estimation and object detection
+Pose estimation is required to identify the guitarist's body landmarks, including their shoulders, hips, knees and ankles. These keypoints will provide the input data for subsequent tracking and gesture recognition.
+YOLOv10 – Real-Time End-to-End Object Detection
+YOLOv10 was considered because of its end-to-end architecture, which removes the requirement for traditional non-maximum suppression (NMS). This can reduce post-processing overhead and improve inference efficiency, making it relevant to a system where low latency is important.
+However, the investigation identified YOLO26 as a more promising option for the proposed implementation.
+YOLO26
+YOLO26 was selected as the proposed pose-estimation model. Ultralytics provides dedicated YOLO26 Pose models, pretrained on the COCO keypoint dataset, which can estimate 17 body landmarks per detected person.
+This is particularly useful for NextSet because the system requires more than simply detecting a guitarist's bounding box. It needs information about the guitarist's posture and individual body-part positions to identify gestures such as foot movements.
+YOLO26 also uses an end-to-end detection approach, avoiding traditional NMS post-processing. This is potentially beneficial for reducing latency.
+The proposed implementation will therefore use YOLO26 Pose to generate the body keypoints supplied to the tracking and recognition stages.
+EfficientDet – Scalable and Efficient Object Detection
+EfficientDet was considered as an alternative detection architecture. It uses a weighted bidirectional feature pyramid network (BiFPN) and compound scaling to balance detection accuracy and computational requirements.
+Although EfficientDet is designed to be efficient across different hardware configurations, YOLO was considered a more suitable starting point for this project because of its real-time performance and the availability of an integrated pose-estimation implementation.
+DETRs – Real-Time Object Detection
+The paper DETRs Beat YOLOs on Real-time Object Detection investigates transformer-based object detection and presents RT-DETR as an alternative to YOLO architectures.
+One advantage is that RT-DETR avoids traditional NMS and can achieve competitive detection performance. However, transformer-based detection approaches can have greater computational requirements, which may make them less suitable for a system intended to operate on accessible hardware.
+Consequently, DETR-based approaches were not selected for the initial implementation.
+Decision: YOLO26 Pose will be used as the common pose-estimation model throughout the tracking experiments. This ensures that differences in tracking performance are not caused by changing the underlying detection or pose-estimation model.
+
+3. Object tracking algorithms
+The tracking component must maintain a consistent identity for the designated guitarist across consecutive video frames. This is important because the system must continue recognising the same performer when they move around the stage, temporarily become occluded or cross paths with other musicians.
+Three tracking algorithms will be compared: ByteTrack, OC-SORT and Deep OC-SORT.
+3.1 ByteTrack – Multi-Object Tracking by Associating Every Detection Box
+ByteTrack is a tracking algorithm that associates detection boxes across frames using both high-confidence and low-confidence detections.
+Rather than discarding detections with lower confidence scores, ByteTrack attempts to associate them with existing tracklets. This can help maintain a track when a person is partially occluded and the confidence of their detection decreases.
+The original paper reports strong multi-object tracking performance, including improvements over several existing tracking approaches. ByteTrack is also designed to work alongside object detectors, with YOLOX used in the original implementation.
+Advantages:
+Efficient tracking approach.
+Uses low-confidence detections to help maintain existing tracks.
+Can improve tracking continuity during partial occlusion.
+Provides a useful baseline for comparison.
+Limitations:
+Can struggle with prolonged occlusion.
+Its motion-based association may become less reliable when a performer disappears for an extended period or moves unpredictably.
+ByteTrack will be included because it provides a strong and computationally efficient baseline against which the other trackers can be evaluated.
+3.2 SORT – Simple Online and Realtime Tracking
+SORT provides a relatively simple and computationally inexpensive approach to multi-object tracking.
+It uses a Kalman filter to predict object movement between frames and the Hungarian algorithm to associate new detections with existing tracks.
+However, SORT does not use appearance-based re-identification. Consequently, it can struggle to maintain identities when people cross paths or when detections are temporarily lost.
+SORT is useful as a simple baseline, although the investigation prioritises the more advanced OC-SORT approach for the main comparison.
+3.3 OC-SORT – Observation-Centric SORT
+OC-SORT builds upon the SORT framework by addressing weaknesses associated with relying heavily on predicted object motion.
+Traditional Kalman-filter-based tracking assumes relatively linear object movement. This can become problematic when a person performs rapid or unpredictable movements, as the predicted trajectory may become increasingly inaccurate during periods without reliable observations.
+OC-SORT uses actual observations to correct accumulated prediction errors and improve trajectory estimation.
+This is particularly relevant to NextSet because guitarists may move unpredictably during performances, including spinning, changing direction or moving rapidly across the stage.
+The original OC-SORT paper also reports strong performance on the DanceTrack dataset, which contains challenging human movement and tracking scenarios.
+Advantages:
+Better handles non-linear and unpredictable movement than conventional SORT.
+Uses observations to correct errors in predicted trajectories.
+Particularly relevant to dynamic human movement.
+Retains a relatively lightweight tracking approach.
+Limitations:
+It does not independently provide the same appearance-based re-identification capabilities as Deep OC-SORT.
+Identity recovery following prolonged occlusion may remain challenging.
+OC-SORT is the preferred initial tracker because its observation-centric approach appears particularly relevant to the unpredictable movements of a live guitarist.
+3.4 Deep OC-SORT – Multi-Pedestrian Tracking by Adaptive Re-Identification
+Deep OC-SORT extends OC-SORT by incorporating adaptive appearance-based re-identification.
+Where OC-SORT primarily relies on motion and observations, Deep OC-SORT can additionally use visual appearance information to help associate detections with existing identities.
+This could be beneficial when multiple performers cross paths or when the guitarist becomes temporarily occluded.
+Advantages:
+Combines OC-SORT's motion-based tracking with appearance-based re-identification.
+May improve identity consistency when performers cross paths.
+Designed to improve tracking in challenging multi-person environments.
+Limitations:
+Additional appearance processing introduces computational overhead.
+The increased complexity may make it less suitable for a low-latency system running on less powerful hardware.
+Deep OC-SORT will be investigated to determine whether its improved identity association justifies the additional computational cost.
+3.5 Tracking decision
+The tracking experiment will compare the following algorithms:
+Algorithm
+Main characteristic
+Reason for inclusion
+ByteTrack
+Associates high- and low-confidence detections
+Efficient baseline and occlusion handling
+OC-SORT
+Uses observations to correct motion predictions
+Potentially better for unpredictable movement
+Deep OC-SORT
+Adds adaptive appearance-based re-identification
+Investigates identity recovery and consistency
+
+All three trackers will receive detections from the same YOLO26 Pose model. This is important to ensure a fair comparison.
+The evaluation will consider tracking availability, identity switches, recovery following occlusion, trajectory consistency and computational performance.
+Proposed selection: OC-SORT. It offers a promising balance between tracking robustness and computational efficiency. However, ByteTrack and Deep OC-SORT will still be implemented and evaluated before the final tracker is confirmed.
+
+4. Gesture recognition algorithms
+Once the guitarist has been detected and tracked, the system must interpret their movements to identify intentional control gestures.
+The proposed approach is to extract numerical features from the tracked keypoints and analyse sequences of these features over time.
+Potential inputs include:
+Hip and body-centre position.
+Left and right ankle coordinates.
+Knee and shoulder positions.
+Joint angles.
+Changes in joint positions.
+Movement speed and direction.
+These features could be used to distinguish deliberate actions, such as a foot stomp, from ordinary movements associated with playing guitar.
+Three approaches were considered: rule-based recognition, Temporal Convolutional Networks (TCNs) and graph convolutional networks.
+4.1 Rule-based recognition
+A rule-based approach uses manually defined conditions and thresholds to identify particular movements.
+For example, a foot stomp could be recognised using a combination of:
+Initial foot height.
+Downward movement and velocity.
+The final foot position.
+The order and timing of these movements.
+The approach can also use temporal rules to ensure that a gesture occurs in a particular sequence rather than being triggered by a single frame.
+The paper Rule-based approach to recognizing human body poses and gestures in real time uses a forward-chaining reasoning approach. Gestures are represented through predefined rules, allowing the system to recognise both static poses and sequences of movements.
+The paper reports recognition rates between 80.5% and 98.5% across its examined gestures. The reported errors were associated with inaccurate user tracking and segmentation or low recording frame rates.
+Advantages:
+Relatively computationally inexpensive.
+Does not require a large labelled training dataset.
+Rules are interpretable and can be manually adjusted.
+Provides a useful baseline for evaluating machine learning approaches.
+Limitations:
+Rules must be manually designed.
+Complex movements may require many conditions.
+Performance may be sensitive to thresholds and differences between performers.
+A rule-based implementation will be developed as the baseline gesture-recognition system.
+4.2 Temporal Convolutional Networks (TCNs)
+A Temporal Convolutional Network processes sequences of data using convolutional layers to identify patterns across time.
+For NextSet, the model would receive labelled sequences of tracked body keypoints or extracted movement features. It could then learn to distinguish intentional gestures from normal guitar-playing movements.
+Unlike a rule-based approach, a TCN does not require every gesture to be explicitly described through manually defined conditions. Instead, it learns patterns from examples.
+The paper Two-Stream Temporal Convolutional Networks for Skeleton-Based Human Action Recognition reports competitive recognition accuracy of 90.2%.
+TCNs are particularly relevant because the system needs to recognise movements based on their progression over multiple frames, rather than relying on isolated body positions.
+Advantages:
+Can learn more complex temporal movement patterns.
+Suitable for sequences of skeleton keypoints.
+Does not require manually defining every movement condition.
+Provides a direct comparison against the rule-based baseline.
+Limitations:
+Requires labelled training sequences.
+More computationally expensive than a simple rule-based approach.
+Performance depends on the quality and variety of training data.
+A TCN will be the selected machine learning approach for the initial gesture-recognition comparison.
+4.3 LSTM – Long Short-Term Memory
+LSTM networks were also considered as an alternative temporal model.
+An LSTM is a type of recurrent neural network designed to learn patterns in sequential data. It maintains information from previous inputs, allowing it to recognise movements that develop over several consecutive frames.
+This could be useful for identifying gestures that involve a particular sequence of movements.
+However, the investigation prioritised TCNs because of their suitability for temporal skeleton-based action recognition and the supporting research identified.
+LSTM will therefore remain a potential alternative rather than part of the initial experimental comparison.
+4.4 DSTSA-GCN – Semantic-Aware Spatio-Temporal Graph Convolutional Network
+DSTSA-GCN was considered because graph-based approaches can model relationships between different body joints.
+This is particularly useful for recognising complex interactions, such as movements where different parts of the body touch or interact with one another.
+However, these approaches are generally designed for more complex skeleton relationships and may introduce additional computational overhead.
+The investigation also identified compatibility concerns with the proposed YOLO26-based implementation. As a result, DSTSA-GCN was not selected for the initial pipeline.
+4.5 Gesture-recognition decision
+The initial experiment will compare:
+Approach
+Main characteristic
+Reason for inclusion
+Rule-based recognition
+Manually defined conditions and thresholds
+Lightweight, interpretable baseline
+TCN
+Learns patterns from sequences of keypoints
+Tests whether a temporal ML model improves recognition
+
+Both approaches will receive the same tracked keypoint inputs. This ensures that differences in recognition performance are attributable to the recognition method rather than differences in tracking.
+The evaluation will consider precision, recall, F1 score, false activations per minute, missed gestures and recognition latency.
+Proposed selection: TCN. A TCN is the preferred learned recognition model because it can learn temporal patterns in skeleton data. However, the rule-based system will remain an important baseline to establish whether the additional complexity provides a meaningful improvement.
+
+5. Hardware and positioning investigation
+The hardware investigation focuses on whether the system can maintain reliable tracking under the changing conditions of a live performance.
+Three main configurations will be considered: RGB, infrared and RGB combined with UWB positioning.
+5.1 RGB cameras
+RGB cameras provide conventional colour images and are widely available.
+They can be used with pose-estimation models such as YOLO26 Pose to identify body landmarks and track movement.
+However, research comparing RGB and infrared pedestrian detection identifies limitations with RGB cameras under challenging lighting conditions, including low light, backlighting and high-contrast environments.
+These limitations are particularly relevant to live music performances, where lighting can change rapidly and may include coloured lighting and strobes.
+RGB will therefore provide the baseline hardware configuration, but its reliability under challenging stage conditions must be evaluated.
+5.2 Infrared cameras
+Infrared cameras offer an alternative to conventional visible-light imaging.
+Thermal infrared cameras detect emitted heat, potentially allowing people to be identified under conditions where visible-light cameras struggle.
+This could make infrared sensing useful in low-light environments or when stage lighting changes significantly.
+However, infrared sensing introduces its own challenges. Existing stage equipment may emit infrared radiation, potentially creating interference. The suitability of the camera will also depend on the specific type of infrared technology being used.
+Infrared will therefore be considered as an alternative to RGB, with its performance assessed under different lighting conditions.
+5.3 RGB-D cameras and infrared stereo depth
+RGB-D cameras combine colour and depth information, providing additional spatial information beyond a conventional RGB image.
+The paper Real-Time Depth Map Estimation from Infrared Stereo Images of RGB-D Cameras investigates depth estimation using infrared stereo images.
+It identifies the ability of RGB-D systems to provide depth information for 3D perception, while also discussing limitations such as relatively short measurement ranges and incomplete depth maps.
+Depth information could be useful for estimating the guitarist's position in three-dimensional space and distinguishing movements towards or away from the camera.
+However, the practical range and reliability of the available hardware will need to be considered before selecting a specific camera.
+5.4 UWB positioning
+Ultra-Wideband (UWB) positioning provides an additional source of location information through a wearable tag and fixed positioning anchors.
+A tag could be attached to the guitarist's guitar strap or belt, providing an independent estimate of their position.
+This could help identify the designated guitarist in a multi-performer environment and provide a reference when visual tracking becomes unreliable.
+The paper An Indoor Positioning Method Based on UWB and Visual Fusion investigates combining UWB and computer vision for indoor positioning. It uses visual tracking and UWB positioning together, matching their results and applying filtering to produce a combined position estimate.
+The paper provides support for investigating sensor fusion rather than relying entirely on one positioning technology.
+However, UWB requires additional infrastructure and may be affected by obstructions, reflections and non-line-of-sight errors.
+5.5 Hardware decision
+The proposed hardware comparison is:
+Configuration
+Main advantage
+Main limitation
+RGB
+Accessible and straightforward to integrate
+Sensitive to changing visible lighting
+Infrared
+Potentially more robust in low visible-light conditions
+Possible infrared interference
+Infrared + UWB
+Combines visual information with independent positioning
+Additional hardware and sensor synchronisation
+
+The initial investigation will compare RGB, thermal infrared and Infrared combined with UWB where suitable equipment is available.
+The purpose is to determine whether additional sensing provides a meaningful improvement in tracking reliability, rather than assuming that a more complex hardware configuration will necessarily perform better.
+
+6. Final proposed pipelines and experimental methodology
+The investigation has resulted in the following proposed system:
+Primary proposed pipeline
+YOLO26 Pose → OC-SORT → TCN → Configurable Control Engine → MIDI
+YOLO26 Pose: detects the guitarist and estimates body keypoints.
+OC-SORT: maintains the guitarist's identity and tracks their movement across frames.
+TCN: analyses sequences of tracked keypoints to recognise intentional gestures.
+Control engine: maps recognised gestures and positions to user-configured actions.
+MIDI: sends commands to compatible software such as Ableton Live or guitar plugins.
+However, the dissertation will compare the components individually before confirming the final configuration.
+Experimental stages
+Stage
+Investigation
+Experimental approach
+1
+Tracking
+Compare ByteTrack, OC-SORT and Deep OC-SORT using the same YOLO26 Pose outputs.
+2
+Recognition
+Compare rule-based recognition and TCN using the selected tracker and identical keypoint inputs.
+3
+Hardware
+Compare RGB, thermal infrared and infrared + UWB where equipment is available.
+4
+Final integration
+Combine the best-performing configurations and evaluate the complete system.
+
+Evaluation criteria
+The tracking algorithms will be assessed using:
+Tracking availability.
+Identity switches.
+Position and trajectory consistency.
+Recovery time following temporary occlusion.
+Processing time and computational requirements.
+The gesture-recognition approaches will be assessed using:
+Precision.
+Recall.
+F1 score.
+False activations per minute.
+Missed gestures.
+Recognition latency.
+The hardware configurations will be assessed using:
+Tracking reliability under different lighting conditions.
+Performance during occlusion.
+Position estimation accuracy.
+Robustness to interference.
+Practical integration requirements.
+Finally, the complete system will be evaluated using end-to-end latency, MIDI reliability and overall performance. A latency target below 100 milliseconds will be investigated as an initial aspiration.
+
+7. Summary of decisions
+Component
+Options investigated
+Proposed choice
+Pose estimation
+YOLOv10, YOLO26, EfficientDet, RT-DETR
+YOLO26 Pose
+Tracking
+ByteTrack, SORT, OC-SORT, Deep OC-SORT
+OC-SORT
+Gesture recognition
+Rule-based, LSTM, TCN, DSTSA-GCN
+TCN, compared against rule-based
+Hardware
+RGB, infrared, RGB-D, UWB fusion
+To be evaluated experimentally
+
+The proposed primary pipeline is therefore YOLO26 Pose + OC-SORT + TCN.
+This combination was selected as a promising balance between real-time performance, tracking reliability and the ability to recognise complex movements. Nevertheless, the experimental comparisons are important: the final system should be based on measured performance rather than the assumption that the most advanced algorithm will necessarily be the most suitable.
+The central objective is to develop a system that can recognise intentional guitarist movements reliably and with sufficiently low latency, while remaining computationally practical for live performance.
+
+8. References and supporting material
+The following sources were identified during the algorithm and hardware investigation. The titles and identifiers below are retained from the research notes, with additional bibliographic details included where they could be verified.
+Detection and pose estimation
+YOLOv10: Real-Time End-to-End Object Detection.
+Ultralytics, YOLO26 Models and Pose Estimation Documentation. Available: https://docs.ultralytics.com/tasks/pose
+Tan, M., Pang, R. and Le, Q. V. (2020). EfficientDet: Scalable and Efficient Object Detection. Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition.
+Zhao, Y. et al. (2023). DETRs Beat YOLOs on Real-time Object Detection. arXiv:2304.08069.
+Object tracking
+Zhang, Y. et al. (2022). ByteTrack: Multi-Object Tracking by Associating Every Detection Box. European Conference on Computer Vision (ECCV). arXiv:2110.06864.
+Cao, J. et al. (2022). Observation-Centric SORT: Rethinking SORT for Robust Multi-Object Tracking. arXiv:2203.14360.
+Maggiolino, G. et al. (2023). Deep OC-SORT: Multi-Pedestrian Tracking by Adaptive Re-Identification. arXiv:2302.11813.
+Gesture recognition
+Hachaj, T. and Ogiela, M. R. (2014). Rule-based approach to recognizing human body poses and gestures in real time. Multimedia Systems, 20, pp. 81–99. https://doi.org/10.1007/s00530-013-0332-2
+Two-Stream Temporal Convolutional Networks for Skeleton-Based Human Action Recognition.
+DSTSA-GCN: Advancing Skeleton-Based Gesture Recognition with Semantic-Aware Spatio-Temporal Topology Modeling.
+Hardware and sensor fusion
+Assessing the Detection Capabilities of RGB and Infrared Models for Robust Occluded and Unoccluded Pedestrian Detection.
+Zhong, J. et al. (2021). Real-Time Depth Map Estimation from Infrared Stereo Images of RGB-D Cameras. ISPRS Annals of the Photogrammetry, Remote Sensing and Spatial Information Sciences, V-2-2021, pp. 107–112. https://doi.org/10.5194/isprs-annals-V-2-2021-107-2021
+Peng, P. et al. (2022). An Indoor Positioning Method Based on UWB and Visual Fusion. Sensors, 22(4), 1394. https://doi.org/10.3390/s22041394
+Reference completion note: The original research notes did not contain full bibliographic details for the YOLOv10 paper, the TCN paper, the DSTSA-GCN paper or the RGB/infrared comparison paper. Their titles have therefore been preserved, but the authors, publication details and identifiers should be added before the final dissertation bibliography is submitted.
+
