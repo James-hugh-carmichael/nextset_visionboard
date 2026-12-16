@@ -5,6 +5,9 @@ pose:
   imgsz: 640
 tracker:
   name: ocsort
+  reid_weights: osnet_x0_25_msmt17.pt
+  device: cpu
+  half: false
 target: {}
 features:
   min_kp_conf: 0.3
