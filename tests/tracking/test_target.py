@@ -51,12 +51,31 @@ def test_new_track_outside_gate_rejected():
     assert s.select([tp(7, 300 + 0.75 * 200 + 50)], 1.0) is None
 
 
-def test_timeout_widens_gate_to_any_track():
+def test_timeout_widens_gate_to_new_tracks_only():
     s = make()
     s.select([tp(0, 300), tp(1, 700)], 0.0)
     assert s.select([tp(1, 700)], 1.0) is None
-    r = s.select([tp(1, 700), tp(2, 1500)], 4.5)
-    assert r.track_id == 1
+    # after the timeout an old coexisting track is never adopted ...
+    assert s.select([tp(1, 700)], 4.5) is None
+    # ... but a NEW track anywhere is
+    r = s.select([tp(1, 700), tp(2, 1500)], 4.6)
+    assert r.track_id == 2 and s.target_id == 2
+
+
+def test_new_track_first_seen_outside_gate_then_walking_in_is_adopted():
+    s = make()
+    s.select([tp(0, 300)], 0.0)
+    assert s.select([tp(9, 900)], 1.0) is None  # born after the loss, outside gate
+    assert s.select([tp(9, 600)], 1.2) is None
+    r = s.select([tp(9, 380)], 1.4)
+    assert r.track_id == 9
+
+
+def test_coexisting_track_never_adopted_even_after_timeout_inside_gate():
+    s = make()
+    s.select([tp(0, 300), tp(1, 700)], 0.0)
+    assert s.select([tp(1, 320)], 1.0) is None
+    assert s.select([tp(1, 320)], 9.0) is None
 
 
 def test_position_hint_overrides():

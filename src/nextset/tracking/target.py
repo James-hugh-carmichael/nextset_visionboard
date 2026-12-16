@@ -19,7 +19,14 @@ def _centre(b: np.ndarray) -> np.ndarray:
 
 
 class TargetSelector:
-    """Picks and holds the one designated guitarist among tracked people."""
+    """Picks and holds the one designated guitarist among tracked people.
+
+    Reacquisition policy: once the target is lost (at ``_lost_since``), only tracks
+    first seen at or after that moment are candidates. Before ``lost_timeout_s`` they
+    must also lie within ``reacquire_gate`` x last target height of the last position;
+    after it, any such new track qualifies. A track that coexisted with the target is
+    never adopted automatically. ``position_hint`` (UWB) and ``initialise`` override.
+    """
 
     def __init__(
         self,
@@ -34,7 +41,7 @@ class TargetSelector:
         self._pending: np.ndarray | None = None
         self._last_bbox: np.ndarray | None = None
         self._lost_since: float | None = None
-        self._seen: set[int] = set()
+        self._first_seen: dict[int, float] = {}
 
     @classmethod
     def from_config(cls, cfg: TargetConfig) -> TargetSelector:
@@ -63,8 +70,8 @@ class TargetSelector:
         timestamp: float,
         position_hint: np.ndarray | None = None,
     ) -> TrackedPose | None:
-        new_ids = {t.track_id for t in tracks} - self._seen
-        self._seen |= {t.track_id for t in tracks}
+        for t in tracks:
+            self._first_seen.setdefault(t.track_id, timestamp)
         if not tracks:
             self._mark_lost(timestamp)
             return None
@@ -86,7 +93,9 @@ class TargetSelector:
         last_c = _centre(self._last_bbox)
         height = float(self._last_bbox[3] - self._last_bbox[1])
         timed_out = timestamp - self._lost_since >= self.lost_timeout_s
-        cands = tracks if timed_out else [t for t in tracks if t.track_id in new_ids]
+        # Only tracks born at/after the loss are eligible: a track that coexisted
+        # with the target (e.g. a bandmate) is never adopted automatically.
+        cands = [t for t in tracks if self._first_seen[t.track_id] >= self._lost_since]
         if not timed_out:
             gate = self.reacquire_gate * height
             cands = [t for t in cands if np.linalg.norm(_centre(t.bbox) - last_c) <= gate]
