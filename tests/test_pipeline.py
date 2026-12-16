@@ -201,3 +201,92 @@ def test_camera_smoke(tmp_path):
     pipe = build(None, StubRecogniser(), timing_log=tmp_path / "t.csv")
     pipe.source = CameraSource(0, 640, 480)
     assert pipe.run(max_frames=10)["n_frames"] == 10
+
+
+class InterruptingSource(StubSource):
+    def __iter__(self):
+        for i, ts, img in super().__iter__():
+            if i == 8:
+                raise KeyboardInterrupt
+            yield i, ts, img
+
+
+def test_summary_printed_and_cleanup_on_keyboard_interrupt(tmp_path, capsys):
+    sink = FakeSink()
+    log = tmp_path / "t.csv"
+    pipe = build(sink, StubRecogniser(emit_at=3), duration_s=5.0, timing_log=log)
+    pipe.source = InterruptingSource(20)
+    with pytest.raises(KeyboardInterrupt):
+        pipe.run()
+    assert any(m.type == "note_off" for m in sink.msgs)
+    assert sink.closed
+    assert "latency summary over 8 frames" in capsys.readouterr().out
+    with log.open(newline="") as f:  # file closed and complete
+        assert len(list(csv.DictReader(f))) == 8
+
+
+def test_cli_run_keyboard_interrupt_returns_130(monkeypatch, tmp_path):
+    from nextset import cli
+    from nextset import pipeline as pl
+
+    def fake_run(self, max_frames=None):
+        raise KeyboardInterrupt
+
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"")
+    monkeypatch.setattr(pl.Pipeline, "run", fake_run)
+    monkeypatch.setattr(cli, "PoseEstimator", lambda *a, **k: object())
+    assert cli.main(["run", "--source", f"video:{video}", "--no-midi"]) == 130
+
+
+def test_cli_run_setup_failure_closes_midi(monkeypatch, tmp_path):
+    from nextset import cli
+    from nextset.recognition import base
+
+    class FakeMidi:
+        closed = False
+
+        def close(self):
+            FakeMidi.closed = True
+
+    def boom(cfg):
+        raise RuntimeError("no recogniser")
+
+    video = tmp_path / "v.mp4"
+    video.write_bytes(b"")
+    monkeypatch.setattr(cli, "MidiOutput", lambda port: FakeMidi())
+    monkeypatch.setattr(cli, "PoseEstimator", lambda *a, **k: object())
+    monkeypatch.setattr(base, "make_recogniser", boom)
+    with pytest.raises(RuntimeError, match="no recogniser"):
+        cli.main(["run", "--source", f"video:{video}"])
+    assert FakeMidi.closed
+
+
+def test_person_leaves_frame_mid_run(tmp_path):
+    class GappyPose(StubPose):
+        def estimate(self, frame_idx, timestamp, image):
+            if 5 <= frame_idx <= 15:
+                return FramePoses(frame_idx, timestamp, (image.shape[1], image.shape[0]), [])
+            return super().estimate(frame_idx, timestamp, image)
+
+    class Recording(StubRecogniser):
+        def __init__(self):
+            super().__init__()
+            self.targets = []
+
+        def update(self, target, timestamp):
+            self.targets.append(target)
+            return []
+
+    sink = FakeSink()
+    rec = Recording()
+    log = tmp_path / "t.csv"
+    pipe = build(sink, rec, timing_log=log, n=25)
+    pipe.pose = GappyPose([(100, 40, 180, 220)])
+    assert pipe.run()["n_frames"] == 25
+    assert len(rec.targets) == 25
+    # ocsort may keep predicting briefly, but detection-less frames yield no tracks
+    assert all(t is None for t in rec.targets[5:16])
+    assert not [m for m in sink.msgs if m.type != "note_off"]
+    with log.open(newline="") as f:
+        assert len(list(csv.DictReader(f))) == 25

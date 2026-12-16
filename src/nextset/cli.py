@@ -241,15 +241,17 @@ def cmd_run(args: argparse.Namespace) -> int:
             ),
             show=args.show,
         )
-    except (ValueError, FileNotFoundError) as e:
+    except BaseException as e:
         if midi is not None:
             midi.close()
-        print(e, file=sys.stderr)
-        return 2
+        if isinstance(e, (ValueError, FileNotFoundError)):
+            print(e, file=sys.stderr)
+            return 2
+        raise
     try:
-        pipe.run(args.max_frames)
+        pipe.run(args.max_frames)  # prints the latency summary on every exit
     except KeyboardInterrupt:
-        pass
+        return 130
     return 0
 
 

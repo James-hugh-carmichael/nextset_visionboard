@@ -25,6 +25,7 @@ TIMING_COLUMNS = (
     "ms_recognise", "ms_control", "ms_total", "n_events",
 )
 GESTURE_DISPLAY_S = 0.5
+CSV_FLUSH_EVERY = 30  # rows; a hard kill loses at most about a second
 LATENCY_BUDGET_MS = 100.0
 _perf = time.perf_counter
 
@@ -136,6 +137,8 @@ class Pipeline:
                 tm = r.timings_ms
                 totals.append(tm["total"])
                 if writer:
+                    if n % CSV_FLUSH_EVERY == 0:
+                        f.flush()
                     writer.writerow([
                         frame_idx, f"{timestamp:.6f}", f"{tm['pose']:.3f}", f"{tm['track']:.3f}",
                         f"{tm['select']:.3f}", f"{tm['recognise']:.3f}", f"{tm['control']:.3f}",
@@ -147,8 +150,11 @@ class Pipeline:
                     break
         finally:
             self._cleanup(it, f)
-        summary = summarise_latency(totals)
-        print(format_summary(summary))
+            summary = summarise_latency(totals)
+            try:
+                print(format_summary(summary), flush=True)
+            except Exception:  # noqa: BLE001 - never mask the original exception
+                pass
         return summary
 
     def _show(self, image: np.ndarray, r: FrameResult, last_gesture) -> bool:
