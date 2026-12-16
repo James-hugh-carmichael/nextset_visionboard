@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -54,11 +55,75 @@ class VideoFileSource:
             cap.release()
 
 
+class _LatestFrameGrabber:
+    """Daemon thread that drains a capture continuously and keeps only the newest frame.
+
+    Driver-side buffering otherwise makes a slow consumer read stale frames, hiding latency.
+    Each frame is timestamped (``clock``) right after ``grab``. A frame overwritten before
+    the consumer took it counts in ``dropped``.
+    """
+
+    def __init__(self, cap, clock=time.perf_counter) -> None:
+        self._cap = cap
+        self._clock = clock
+        self._cond = threading.Condition()
+        self._frame: tuple[float, np.ndarray] | None = None
+        self._ended = False
+        self._stop = threading.Event()
+        self.dropped = 0
+        self._thread = threading.Thread(target=self._run, name="camera-grabber", daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            while not self._stop.is_set():
+                ok = self._cap.grab()
+                ts = self._clock()
+                if not ok:
+                    break
+                ok, frame = self._cap.retrieve()
+                if not ok:
+                    break
+                with self._cond:
+                    if self._frame is not None:
+                        self.dropped += 1
+                    self._frame = (ts, frame)
+                    self._cond.notify_all()
+        finally:
+            with self._cond:
+                self._ended = True
+                self._cond.notify_all()
+
+    def get(self) -> tuple[float, np.ndarray] | None:
+        """Block for the next unconsumed frame; None once capture has ended and drained."""
+        with self._cond:
+            while self._frame is None and not self._ended:
+                self._cond.wait(timeout=0.5)
+            if self._frame is None:
+                return None
+            out, self._frame = self._frame, None
+            return out
+
+    def stop(self, timeout: float = 2.0) -> bool:
+        """Stop the thread; True if it exited (so the capture is safe to release)."""
+        self._stop.set()
+        self._thread.join(timeout)
+        return not self._thread.is_alive()
+
+
 class CameraSource:
     timestamps_are_perf_counter = True  # lets the pipeline measure capture-to-send latency
 
     def __init__(
-        self, index: int, width: int, height: int, mono_to_bgr: bool = False, backend: str = "auto"
+        self,
+        index: int,
+        width: int,
+        height: int,
+        mono_to_bgr: bool = False,
+        backend: str = "auto",
+        latest_only: bool = True,
     ):
         if backend not in _BACKENDS:
             raise ValueError(f"unknown camera backend {backend!r}; use one of {sorted(_BACKENDS)}")
@@ -67,8 +132,10 @@ class CameraSource:
         self.width = width
         self.height = height
         self.mono_to_bgr = mono_to_bgr
+        self.latest_only = latest_only
+        self.dropped_frames = 0  # frames overwritten before consumption (latest_only only)
 
-    def __iter__(self) -> Iterator[tuple[int, float, np.ndarray]]:
+    def _open(self):
         api = _BACKENDS[self.backend]
         cap = (
             cv2.VideoCapture(self.index)
@@ -78,9 +145,17 @@ class CameraSource:
         if not cap.isOpened():
             cap.release()
             raise RuntimeError(f"could not open camera index {self.index} (backend {self.backend})")
+        return cap
+
+    def __iter__(self) -> Iterator[tuple[int, float, np.ndarray]]:
+        cap = self._open()
+        grabber: _LatestFrameGrabber | None = None
+        stopped = True
         try:
             cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.height)
+            if self.latest_only:
+                cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)  # best effort; not all backends honour it
             aw = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
             ah = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
             if (aw, ah) != (self.width, self.height):
@@ -88,18 +163,40 @@ class CameraSource:
                     "camera %d did not honour %dx%d; actual size %dx%d",
                     self.index, self.width, self.height, aw, ah,
                 )
+            self.dropped_frames = 0
             idx = 0
-            while True:
-                ok = cap.grab()
-                ts = time.perf_counter()
-                if not ok:
-                    break
-                ok, frame = cap.retrieve()
-                if not ok:
-                    break
-                if self.mono_to_bgr:
-                    frame = to_bgr(frame)
-                yield idx, ts, frame
-                idx += 1
+            if self.latest_only:
+                grabber = _LatestFrameGrabber(cap)
+                stopped = False
+                grabber.start()
+                while True:
+                    got = grabber.get()
+                    self.dropped_frames = grabber.dropped
+                    if got is None:
+                        break
+                    ts, frame = got
+                    if self.mono_to_bgr:
+                        frame = to_bgr(frame)
+                    yield idx, ts, frame
+                    idx += 1
+            else:
+                while True:
+                    ok = cap.grab()
+                    ts = time.perf_counter()
+                    if not ok:
+                        break
+                    ok, frame = cap.retrieve()
+                    if not ok:
+                        break
+                    if self.mono_to_bgr:
+                        frame = to_bgr(frame)
+                    yield idx, ts, frame
+                    idx += 1
         finally:
-            cap.release()
+            if grabber is not None:
+                stopped = grabber.stop()
+                self.dropped_frames = grabber.dropped
+            if stopped:
+                cap.release()
+            else:
+                log.warning("camera grabber did not stop in time; capture not released")

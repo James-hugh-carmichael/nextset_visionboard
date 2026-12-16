@@ -157,6 +157,8 @@ class Pipeline:
         finally:
             self._cleanup(it, f)
             summary = summarise_latency(totals)
+            if hasattr(self.source, "dropped_frames"):
+                summary["dropped_frames"] = int(self.source.dropped_frames)
             try:
                 print(format_summary(summary), flush=True)
             except Exception:  # noqa: BLE001 - never mask the original exception
@@ -211,10 +213,13 @@ def summarise_latency(totals_ms: list[float]) -> dict[str, float]:
 def format_summary(s: dict[str, float]) -> str:
     if not s["n_frames"]:
         return "latency summary: no frames processed"
-    return (
+    text = (
         f"latency summary over {s['n_frames']} frames: mean {s['mean_ms']:.1f} ms, "
         f"p95 {s['p95_ms']:.1f} ms, {s['pct_under_100ms']:.1f}% under {LATENCY_BUDGET_MS:.0f} ms"
     )
+    if "dropped_frames" in s:
+        text += f", dropped {s['dropped_frames']} camera frames"
+    return text
 
 
 def draw_overlay(

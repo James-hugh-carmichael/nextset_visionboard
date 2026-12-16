@@ -290,3 +290,18 @@ def test_person_leaves_frame_mid_run(tmp_path):
     assert not [m for m in sink.msgs if m.type != "note_off"]
     with log.open(newline="") as f:
         assert len(list(csv.DictReader(f))) == 25
+
+
+def test_summary_includes_dropped_frames_when_source_exposes_it(capsys):
+    class DroppySource(StubSource):
+        dropped_frames = 7
+
+    pipe = build(FakeSink(), StubRecogniser())
+    pipe.source = DroppySource(5)
+    summary = pipe.run()
+    assert summary["dropped_frames"] == 7
+    assert "dropped 7" in capsys.readouterr().out
+
+
+def test_summary_has_no_dropped_frames_for_plain_source():
+    assert "dropped_frames" not in build(FakeSink(), StubRecogniser()).run()

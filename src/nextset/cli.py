@@ -195,6 +195,10 @@ def _add_run(sub) -> None:
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
     p.add_argument("--camera-backend", choices=["auto", "dshow", "msmf"], default="auto")
+    p.add_argument(
+        "--no-latest-only", action="store_true",
+        help="camera: read every driver-buffered frame instead of only the newest (hides latency)",
+    )
 
 
 def _make_source(args: argparse.Namespace):
@@ -205,6 +209,7 @@ def _make_source(args: argparse.Namespace):
         return CameraSource(
             int(value), args.width, args.height,
             mono_to_bgr=args.sensor == "thermal", backend=args.camera_backend,
+            latest_only=not getattr(args, "no_latest_only", False),
         )
     if kind == "video" and value:
         return VideoFileSource(Path(value))
