@@ -34,6 +34,8 @@ class TargetConfig(_Section):
 
 class FeaturesConfig(_Section):
     min_kp_conf: float = 0.3
+    window: int = 32
+    max_gap_s: float = 0.2
 
 
 class RecogniserConfig(_Section):
