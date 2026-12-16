@@ -9,7 +9,10 @@ tracker:
   device: cpu
   half: false
   det_thresh: 0.5
-target: {}
+target:
+  reacquire_gate: 0.75
+  lost_timeout_s: 3.0
+  init_iou: 0.3
 features:
   min_kp_conf: 0.3
 recogniser:

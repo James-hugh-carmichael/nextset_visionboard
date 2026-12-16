@@ -27,7 +27,9 @@ class TrackerConfig(_Section):
 
 
 class TargetConfig(_Section):
-    pass
+    reacquire_gate: float = 0.75
+    lost_timeout_s: float = 3.0
+    init_iou: float = 0.3
 
 
 class FeaturesConfig(_Section):
