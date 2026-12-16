@@ -161,3 +161,22 @@ def test_parse_expected():
     for bad in ["stomp_right", "stomp@x", "@3", "-2", "a@1;;b"]:
         with pytest.raises(ValueError):
             parse_expected(bad)
+
+
+def test_unopenable_video_writer_raises(video, tmp_path, monkeypatch):
+    class DeadWriter:
+        def __init__(self, *a, **k):
+            pass
+
+        def isOpened(self):
+            return False
+
+        def write(self, img):
+            raise AssertionError("should not write")
+
+        def release(self):
+            pass
+
+    monkeypatch.setattr(cv2, "VideoWriter", DeadWriter)
+    with pytest.raises(RuntimeError, match="video writer"):
+        review_clip(video, AppConfig(), tmp_path / "out", clip="c", build=factory())

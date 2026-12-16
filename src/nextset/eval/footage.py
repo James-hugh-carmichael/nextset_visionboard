@@ -177,7 +177,9 @@ def review_clip(
                     writer = cv2.VideoWriter(
                         str(out_video), cv2.VideoWriter_fourcc(*"mp4v"), fps_out, (w, h)
                     )
-                writer.write(draw_overlay(image, r, last_gesture))
+                    if not writer.isOpened():
+                        raise RuntimeError(f"Could not open video writer for {out_video}")
+                writer.write(draw_overlay(image, r, last_gesture, pipe.min_kp_conf))
         sink.send(pipe.engine.flush())
     finally:
         if writer is not None:
