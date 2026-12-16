@@ -7,12 +7,14 @@ import time
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import pandas as pd
 import yaml
 
 from nextset.config import AppConfig
+from nextset.fusion.uwb import make_hint_fn
 from nextset.eval.gesture_metrics import compute_gesture_metrics, match_latencies
 from nextset.eval.ground_truth import load_gesture_gt, load_target_gt
 from nextset.eval.tracking_metrics import compute_tracking_metrics
@@ -43,7 +45,7 @@ def _unique(path: Path) -> Path:
         i += 1
 
 
-def _track_clip(name, cfg, poses, init_bbox, video: Path | None):
+def _track_clip(name, cfg, poses, init_bbox, video: Path | None, hint_fn: Callable | None = None):
     """Run tracker + target selector over a pose cache.
 
     Returns per-frame dicts ``(selected, all_tracks, timestamps)`` keyed by frame_idx,
@@ -71,15 +73,32 @@ def _track_clip(name, cfg, poses, init_bbox, video: Path | None):
         tracks = tracker.update(fp, image)
         update_ms.append((time.perf_counter() - t0) * 1000.0)
         all_tracks[fp.frame_idx] = tracks
-        selected[fp.frame_idx] = selector.select(tracks, fp.timestamp)
+        selected[fp.frame_idx] = selector.select(
+            tracks, fp.timestamp, None if hint_fn is None else hint_fn(fp.timestamp)
+        )
         timestamps[fp.frame_idx] = fp.timestamp
     return selected, all_tracks, timestamps, update_ms
 
 
-def _run_one(name, cfg, poses, gt, video: Path | None):
+def _row_hint_fn(row: pd.Series, cfg: AppConfig, base_dir: Path) -> Callable | None:
+    """UWB hint for one manifest row (columns ``uwb_csv``/``uwb_calibration``), else None."""
+    vals = []
+    for col in ("uwb_csv", "uwb_calibration"):
+        v = row.get(col)
+        vals.append("" if v is None or pd.isna(v) else str(v).strip())
+    if not any(vals):
+        return None
+    if not all(vals):
+        raise ValueError(f"clip {row['clip']}: uwb_csv and uwb_calibration must both be set")
+    return make_hint_fn(
+        _resolve(base_dir, vals[0]), _resolve(base_dir, vals[1]), cfg.uwb.offset_s, cfg.uwb.max_age_s
+    )
+
+
+def _run_one(name, cfg, poses, gt, video: Path | None, hint_fn: Callable | None = None):
     first = next((f for f in sorted(gt) if gt[f] is not None), None)
     init = gt[first] if first is not None else None
-    selected, all_tracks, timestamps, update_ms = _track_clip(name, cfg, poses, init, video)
+    selected, all_tracks, timestamps, update_ms = _track_clip(name, cfg, poses, init, video, hint_fn)
     return compute_tracking_metrics(gt, selected, all_tracks, timestamps, update_ms)
 
 
@@ -134,9 +153,10 @@ def run_tracking_experiment(
         tid = 1 if pd.isna(tid) or str(tid).strip() == "" else int(tid)
         gt = load_target_gt(_resolve(base_dir, str(gt_track)), tid)
         poses = load_pose_cache(Path(cache_dir) / f"{row['clip']}.poses.npz")
+        hint_fn = _row_hint_fn(row, cfg, base_dir)
         for name in trackers:
             video = _resolve(base_dir, str(row["video"])) if name == "deepocsort" else None
-            res = _run_one(name, cfg, poses, gt, video)
+            res = _run_one(name, cfg, poses, gt, video, hint_fn)
             rows.append(
                 {
                     "clip": row["clip"],
@@ -165,6 +185,17 @@ def summarise(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df
     return df.groupby(["tracker", "sensor", "condition"]).mean(numeric_only=True).reset_index()
+
+
+def summarise_by_condition(df: pd.DataFrame) -> pd.DataFrame:
+    """Stage 3 hardware comparison: mean metrics per sensor (rgb / thermal / thermal+uwb)
+    x lighting condition (x tracker, so differing trackers are not mixed)."""
+    if df.empty:
+        return df
+    out = summarise(df)
+    lead = ["sensor", "condition", "tracker"]
+    out = out[lead + [c for c in out.columns if c not in lead]]
+    return out.sort_values(lead).reset_index(drop=True)
 
 
 def validate_session_split(manifest: pd.DataFrame) -> None:

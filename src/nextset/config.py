@@ -85,6 +85,14 @@ class EvalConfig(_Section):
     match_tolerance_s: float = 0.5
 
 
+class UwbConfig(_Section):
+    enabled: bool = False  # inert unless set
+    csv: str = ""  # timestamp,x_m,y_m
+    calibration: str = ""  # FloorHomography YAML (4 image + 4 floor points)
+    offset_s: float = 0.0  # added to UWB timestamps to align with the video clock
+    max_age_s: float = 0.2  # no hint if the nearest UWB sample is older than this
+
+
 class AppConfig(_Section):
     pose: PoseConfig = PoseConfig()
     tracker: TrackerConfig = TrackerConfig()
@@ -95,6 +103,7 @@ class AppConfig(_Section):
     tcn: TcnConfig = TcnConfig()
     midi: MidiConfig = MidiConfig()
     eval: EvalConfig = EvalConfig()
+    uwb: UwbConfig = UwbConfig()
     mapping_path: str = "configs/mapping.example.yaml"
 
 

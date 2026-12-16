@@ -189,6 +189,9 @@ def _add_run(sub) -> None:
     p.add_argument("--show", action="store_true", help="overlay window; t=retarget, q=quit")
     p.add_argument("--timing-log", default=None, help="default data/results/timing_<time>.csv")
     p.add_argument("--max-frames", type=int, default=None)
+    p.add_argument("--uwb-csv", default=None, help="UWB CSV (timestamp,x_m,y_m); offline playback only, no live serial reader")
+    p.add_argument("--uwb-calibration", default=None, help="FloorHomography YAML")
+    p.add_argument("--uwb-offset", type=float, default=None, help="seconds added to UWB timestamps")
     p.add_argument("--width", type=int, default=1280)
     p.add_argument("--height", type=int, default=720)
     p.add_argument("--camera-backend", choices=["auto", "dshow", "msmf"], default="auto")
@@ -218,6 +221,26 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     cfg = load_config(Path(args.config))
     midi = None
+    hint_fn = None
+    try:
+        if args.uwb_csv or args.uwb_calibration:
+            if not (args.uwb_csv and args.uwb_calibration):
+                print("--uwb-csv and --uwb-calibration must be given together", file=sys.stderr)
+                return 2
+            from nextset.fusion.uwb import make_hint_fn
+
+            hint_fn = make_hint_fn(
+                args.uwb_csv, args.uwb_calibration,
+                cfg.uwb.offset_s if args.uwb_offset is None else args.uwb_offset,
+                cfg.uwb.max_age_s,
+            )
+        else:
+            from nextset.fusion.uwb import make_position_hint
+
+            hint_fn = make_position_hint(cfg)
+    except (ValueError, OSError) as e:
+        print(e, file=sys.stderr)
+        return 2
     if not args.no_midi:
         try:
             midi = MidiOutput(cfg.midi.port)
@@ -240,6 +263,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 f"data/results/timing_{datetime.now():%Y%m%d-%H%M%S}.csv"
             ),
             show=args.show,
+            position_hint_fn=hint_fn,
         )
     except BaseException as e:
         if midi is not None:

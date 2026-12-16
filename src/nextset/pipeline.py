@@ -13,7 +13,7 @@ import csv
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import cv2
 import numpy as np
@@ -62,6 +62,7 @@ class Pipeline:
         midi: Any | None = None,
         timing_log: Path | None = None,
         show: bool = False,
+        position_hint_fn: Callable[[float], np.ndarray | None] | None = None,
     ) -> None:
         self.source = source
         self.pose = pose
@@ -72,6 +73,7 @@ class Pipeline:
         self.midi = midi
         self.timing_log = Path(timing_log) if timing_log else None
         self.show = show
+        self.position_hint_fn = position_hint_fn
         self._target_initialised = False
         self._last_result: FrameResult | None = None
 
@@ -93,7 +95,9 @@ class Pipeline:
         t2 = _perf()
         if not self._target_initialised and tracks:
             self.set_target_bbox(largest_track(tracks).bbox)
-        target = self.selector.select(tracks, timestamp)
+        target = self.selector.select(
+            tracks, timestamp, None if self.position_hint_fn is None else self.position_hint_fn(timestamp)
+        )
         t3 = _perf()
         events = self.recogniser.update(target, timestamp)
         t4 = _perf()

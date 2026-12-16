@@ -47,4 +47,10 @@ midi:
   port: loopMIDI Port
 eval:
   match_tolerance_s: 0.5
+uwb:
+  enabled: false
+  csv: ""
+  calibration: ""
+  offset_s: 0.0
+  max_age_s: 0.2
 mapping_path: configs/mapping.example.yaml
