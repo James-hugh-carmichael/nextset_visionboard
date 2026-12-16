@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import numpy as np
+import pytest
 
 from nextset.config import AppConfig, RulesConfig
 from nextset.recognition.base import make_recogniser
@@ -197,13 +198,9 @@ def test_timeout_without_landing():
     assert run(make(), seq) == []
 
 
-def test_make_recogniser_rules_and_tcn():
+def test_make_recogniser_rules():
     cfg = AppConfig()
     assert isinstance(make_recogniser(cfg), RuleBasedStompRecogniser)
-    cfg.recogniser.name = "tcn"
-    try:
+    cfg.recogniser.name = "bogus"
+    with pytest.raises(ValueError):
         make_recogniser(cfg)
-    except NotImplementedError:
-        pass
-    else:
-        raise AssertionError

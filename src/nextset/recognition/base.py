@@ -22,5 +22,7 @@ def make_recogniser(cfg: AppConfig) -> GestureRecogniser:
             cfg.rules, cfg.features.min_kp_conf, cfg.features.max_gap_s
         )
     if name == "tcn":
-        raise NotImplementedError("TCN recogniser is added in Task 12")
+        from nextset.recognition.tcn_recogniser import TcnRecogniser
+
+        return TcnRecogniser.from_config(cfg)
     raise ValueError(f"unknown recogniser: {name}")

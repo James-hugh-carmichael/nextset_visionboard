@@ -64,6 +64,10 @@ class TcnConfig(_Section):
     patience: int = 10  # early stopping on val macro-F1
     seed: int = 0
     model_path: str = "data/models/tcn.pt"
+    threshold: float = 0.7  # online: min class probability
+    consecutive: int = 2  # online: frames in a row at/above threshold before emitting
+    cooldown_s: float = 0.4  # online: per-class refractory period after an emission
+    device: str = "cpu"
 
     @field_validator("classes")
     @classmethod
