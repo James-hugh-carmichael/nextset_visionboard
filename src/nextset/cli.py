@@ -90,10 +90,64 @@ def cmd_annotate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_train_tcn(sub) -> None:
+    p = sub.add_parser("train-tcn", help="train the TCN gesture recogniser")
+    p.add_argument("--manifest", default="data/manifest.csv")
+    p.add_argument("--config", default="configs/default.yaml")
+    p.add_argument("--cache-dir", default="data/cache")
+    p.add_argument("--out", default=None, help="default: tcn.model_path from config")
+
+
+def cmd_train_tcn(args: argparse.Namespace) -> int:
+    import json
+
+    import numpy as np
+
+    from nextset.eval.experiments import _resolve, targets_for_clip
+    from nextset.eval.ground_truth import load_gesture_gt
+    from nextset.features import features_from_targets
+    from nextset.recognition.tcn import build_windows, train
+
+    cfg = load_config(Path(args.config))
+    tc = cfg.tcn
+    if tc.window != cfg.features.window:
+        print(f"warning: tcn.window ({tc.window}) != features.window ({cfg.features.window})")
+    manifest = Path(args.manifest)
+    df = pd.read_csv(manifest, dtype=str, keep_default_na=False)
+    sets: dict[str, list] = {"train": [], "val": []}
+    for _, row in df.iterrows():
+        split = row["split"].strip()
+        gt_path = str(row.get("gt_gestures", "")).strip()
+        if split not in sets or not gt_path:
+            continue
+        targets, ts = targets_for_clip(row, cfg, manifest.parent, Path(args.cache_dir))
+        feats, fts, seg = features_from_targets(
+            targets, ts, cfg.features.max_gap_s, cfg.features.min_kp_conf
+        )
+        gt = load_gesture_gt(_resolve(manifest.parent, gt_path))
+        X, y = build_windows(feats, fts, seg, gt, tc.window, tc.classes, tc.label_horizon_s)
+        print(f"{row['clip']} [{split}]: {len(y)} windows")
+        sets[split].append((X, y))
+    if not sets["train"]:
+        print("no training clips (need split=train rows with gt_gestures)")
+        return 1
+    for split, items in sets.items():
+        ys = np.concatenate([y for _, y in items]) if items else np.zeros(0, dtype=np.int64)
+        counts = {c: int(np.sum(ys == i)) for i, c in enumerate(tc.classes)}
+        print(f"{split} class counts: {counts}")
+    out = Path(args.out) if args.out else Path(tc.model_path)
+    hist = train(sets["train"], sets["val"], tc, out)
+    out.with_name(out.name + ".history.json").write_text(json.dumps(hist, indent=2), encoding="utf-8")
+    best = hist["best_val_macro_f1"]
+    print(f"saved {out}; val macro-F1: {'n/a (no val set)' if best is None else f'{best:.3f}'}")
+    return 0
+
+
 SUBCOMMANDS: dict[str, tuple[Callable, Callable]] = {
     "track-exp": (_add_track_exp, cmd_track_exp),
     "cache-poses": (_add_cache_poses, cmd_cache_poses),
     "annotate": (_add_annotate, cmd_annotate),
+    "train-tcn": (_add_train_tcn, cmd_train_tcn),
 }
 
 

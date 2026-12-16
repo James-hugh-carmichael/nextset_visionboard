@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class _Section(BaseModel):
@@ -52,7 +52,25 @@ class RulesConfig(_Section):
 
 
 class TcnConfig(_Section):
-    pass
+    window: int = 32  # must equal features.window in use
+    classes: list[str] = ["none", "stomp_left", "stomp_right"]  # index 0 is always "none"
+    channels: list[int] = [64, 64, 64]
+    kernel: int = 3
+    dropout: float = 0.2
+    epochs: int = 50
+    lr: float = 1.0e-3
+    batch: int = 64
+    label_horizon_s: float = 0.2  # window gets a label if an event lies in [t_end - h, t_end]
+    patience: int = 10  # early stopping on val macro-F1
+    seed: int = 0
+    model_path: str = "data/models/tcn.pt"
+
+    @field_validator("classes")
+    @classmethod
+    def _none_first(cls, v: list[str]) -> list[str]:
+        if not v or v[0] != "none":
+            raise ValueError("tcn.classes[0] must be 'none'")
+        return v
 
 
 class MidiConfig(_Section):

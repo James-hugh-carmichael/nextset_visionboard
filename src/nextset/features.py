@@ -108,3 +108,40 @@ class FeatureBuffer:
         if len(self._rows) < self.window_size:
             return None
         return np.stack(self._rows).astype(np.float32)
+
+
+def features_from_targets(
+    targets: list[TrackedPose | None],
+    timestamps: np.ndarray,
+    max_gap_s: float,
+    min_conf: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Offline equivalent of pushing every frame through FeatureBuffer.
+
+    Returns ``(features (M,30), timestamps (M,), segment_ids (M,))``. Frames whose target
+    is None are dropped and end the segment; a time gap > max_gap_s or a track_id change
+    starts a new segment, and the velocity reference resets at each segment start.
+    """
+    rows: list[np.ndarray] = []
+    ts_out: list[float] = []
+    segs: list[int] = []
+    seg = -1
+    prev: tuple[np.ndarray, float] | None = None
+    last_t: float | None = None
+    last_id: int | None = None
+    for target, t in zip(targets, timestamps):
+        t = float(t)
+        if target is None:
+            prev, last_t, last_id = None, None, None
+            continue
+        if last_t is None or t - last_t > max_gap_s or target.track_id != last_id:
+            seg += 1
+            prev = None
+        kps = np.asarray(target.keypoints)
+        rows.append(extract_features(kps, prev, t, min_conf))
+        ts_out.append(t)
+        segs.append(seg)
+        prev = (kps.copy(), t)
+        last_t, last_id = t, target.track_id
+    feats = np.stack(rows).astype(np.float32) if rows else np.zeros((0, FEATURE_DIM), np.float32)
+    return feats, np.asarray(ts_out, dtype=np.float64), np.asarray(segs, dtype=np.int64)

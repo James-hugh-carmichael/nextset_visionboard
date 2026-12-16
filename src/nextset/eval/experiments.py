@@ -19,6 +19,7 @@ from nextset.pose import load_pose_cache
 from nextset.sources import VideoFileSource
 from nextset.tracking.target import TargetSelector
 from nextset.tracking.trackers import make_tracker
+from nextset.types import TrackedPose
 
 log = logging.getLogger(__name__)
 
@@ -40,12 +41,16 @@ def _unique(path: Path) -> Path:
         i += 1
 
 
-def _run_one(name, cfg, poses, gt, video: Path | None):
+def _track_clip(name, cfg, poses, init_bbox, video: Path | None):
+    """Run tracker + target selector over a pose cache.
+
+    Returns per-frame dicts ``(selected, all_tracks, timestamps)`` keyed by frame_idx,
+    plus the list of per-frame tracker update times in ms.
+    """
     tracker = make_tracker(cfg.tracker.model_copy(update={"name": name}))
     selector = TargetSelector.from_config(cfg.target)
-    first = next((f for f in sorted(gt) if gt[f] is not None), None)
-    if first is not None:
-        selector.initialise(gt[first])
+    if init_bbox is not None:
+        selector.initialise(init_bbox)
 
     frames = iter(VideoFileSource(video)) if video is not None else None
     selected, all_tracks, timestamps, update_ms = {}, {}, {}, []
@@ -66,7 +71,47 @@ def _run_one(name, cfg, poses, gt, video: Path | None):
         all_tracks[fp.frame_idx] = tracks
         selected[fp.frame_idx] = selector.select(tracks, fp.timestamp)
         timestamps[fp.frame_idx] = fp.timestamp
+    return selected, all_tracks, timestamps, update_ms
+
+
+def _run_one(name, cfg, poses, gt, video: Path | None):
+    first = next((f for f in sorted(gt) if gt[f] is not None), None)
+    init = gt[first] if first is not None else None
+    selected, all_tracks, timestamps, update_ms = _track_clip(name, cfg, poses, init, video)
     return compute_tracking_metrics(gt, selected, all_tracks, timestamps, update_ms)
+
+
+def targets_for_clip(
+    row: pd.Series, cfg: AppConfig, base_dir: Path, cache_dir: Path
+) -> tuple[list[TrackedPose | None], np.ndarray]:
+    """Per-frame selected target (or None) and timestamps for one manifest row.
+
+    Uses ``cfg.tracker`` over the cached poses. The selector is initialised from the first
+    visible ``gt_track`` bbox, else the largest-area detection in the first frame with any.
+    """
+    poses = load_pose_cache(Path(cache_dir) / f"{row['clip']}.poses.npz")
+    init = None
+    gt_track = row.get("gt_track")
+    if gt_track is not None and not pd.isna(gt_track) and str(gt_track).strip():
+        tid = row.get("gt_target_id", 1)
+        tid = 1 if pd.isna(tid) or str(tid).strip() == "" else int(tid)
+        gt = load_target_gt(_resolve(base_dir, str(gt_track)), tid)
+        first = next((f for f in sorted(gt) if gt[f] is not None), None)
+        init = gt[first] if first is not None else None
+    if init is None:
+        for fp in poses:
+            if fp.detections:
+                best = max(
+                    fp.detections,
+                    key=lambda d: (d.bbox[2] - d.bbox[0]) * (d.bbox[3] - d.bbox[1]),
+                )
+                init = best.bbox
+                break
+    name = cfg.tracker.name
+    video = _resolve(base_dir, str(row["video"])) if name == "deepocsort" else None
+    selected, _, timestamps, _ = _track_clip(name, cfg, poses, init, video)
+    frames = [fp.frame_idx for fp in poses]
+    return [selected[f] for f in frames], np.array([timestamps[f] for f in frames], dtype=float)
 
 
 def run_tracking_experiment(
