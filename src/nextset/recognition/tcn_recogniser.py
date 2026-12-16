@@ -40,19 +40,21 @@ class TcnRecogniser:
         self._init(model, meta, threshold, consecutive, cooldown_s, device, max_gap_s, min_conf)
 
     @classmethod
-    def from_model(cls, model: nn.Module, meta: dict, **kwargs) -> TcnRecogniser:
+    def from_model(
+        cls,
+        model: nn.Module,
+        meta: dict,
+        *,
+        threshold: float = 0.7,
+        consecutive: int = 2,
+        cooldown_s: float = 0.4,
+        device: str = "cpu",
+        max_gap_s: float = 0.2,
+        min_conf: float = 0.3,
+    ) -> TcnRecogniser:
         """Build from an in-memory model + checkpoint metadata (tests, experiments)."""
         self = cls.__new__(cls)
-        self._init(
-            model,
-            meta,
-            kwargs.get("threshold", 0.7),
-            kwargs.get("consecutive", 2),
-            kwargs.get("cooldown_s", 0.4),
-            kwargs.get("device", "cpu"),
-            kwargs.get("max_gap_s", 0.2),
-            kwargs.get("min_conf", 0.3),
-        )
+        self._init(model, meta, threshold, consecutive, cooldown_s, device, max_gap_s, min_conf)
         return self
 
     @classmethod

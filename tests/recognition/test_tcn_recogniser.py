@@ -93,15 +93,29 @@ def test_cooldown_respected_and_expires():
     assert abs(times[1] - (W - 1 + 7) * 0.1) < 1e-9
 
 
-def test_none_target_resets_streak_and_buffer():
-    rec = _rec([L])
-    _run(rec, W)  # first model call: streak = 1
-    assert rec.update(None, 1.0) == []
-    # buffer reset: need W frames again before any model call
-    calls = rec._model.calls
-    _run(rec, W - 1, start=40)
-    assert rec._model.calls == calls
-    assert rec.update(_pose(), 99 * 0.033) == []  # streak restarted at 1, no event
+def test_none_target_resets_streak():
+    # contiguous timestamps throughout: no gap-based reset can mask a broken None path
+    rec = _rec([L])  # every model call says "left"
+    dt = 0.033
+    evs = _run(rec, W, dt=dt)  # first model call -> streak of 1
+    assert rec._model.calls == 1 and all(e == [] for e in evs)
+    assert rec.update(None, W * dt) == []
+    resumed = _run(rec, W + 1, start=W + 1, dt=dt)
+    # buffer must refill (W frames) then 2 above-threshold frames: event only on the last
+    assert all(e == [] for e in resumed[:W])
+    assert len(resumed[W]) == 1 and resumed[W][0].label == "stomp_left"
+
+
+def test_no_window_joined_across_none():
+    rec = _rec([N])
+    dt = 0.033
+    _run(rec, W, dt=dt)
+    assert rec._model.calls == 1
+    rec.update(None, W * dt)
+    _run(rec, W - 1, start=W + 1, dt=dt)
+    assert rec._model.calls == 1  # old frames were not reused
+    rec.update(_pose(), (2 * W) * dt)
+    assert rec._model.calls == 2
 
 
 def test_both_classes_same_frame_emits_higher():
