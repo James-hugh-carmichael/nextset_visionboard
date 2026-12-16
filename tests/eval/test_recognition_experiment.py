@@ -145,3 +145,32 @@ def test_runner_rejects_leaked_manifest(setup):
     with pytest.raises(ValueError, match="s1"):
         run_recognition_experiment(manifest, ["good"], "ocsort", AppConfig(),
                                    base_dir=tmp, cache_dir=tmp, results_dir=tmp / "res")
+
+
+def test_validate_session_split_whitespace_and_nan():
+    leaked = pd.DataFrame({"session": ["gig1", "gig1 "], "split": ["train", "test"]})
+    with pytest.raises(ValueError, match="gig1"):
+        validate_session_split(leaked)
+    spaced_split = pd.DataFrame({"session": ["a", "a"], "split": ["train", "train "]})
+    validate_session_split(spaced_split)
+    blank = pd.DataFrame({"session": ["a", np.nan, "  "], "split": ["train", "test", "val"]})
+    with pytest.raises(ValueError, match="blank session"):
+        validate_session_split(blank)
+
+
+def test_pooled_summary_ms_is_pooled_over_all_frames():
+    from nextset.eval.experiments import _pooled_summary
+
+    df = pd.DataFrame(
+        [
+            dict(clip="a", recogniser="r", tracker="t", tp=1, fp=0, fn=0,
+                 ms_per_frame_mean=1.0, ms_per_frame_p95=1.0),
+            dict(clip="b", recogniser="r", tracker="t", tp=1, fp=0, fn=0,
+                 ms_per_frame_mean=10.0, ms_per_frame_p95=10.0),
+        ]
+    )
+    ms = [1.0] * 3 + [10.0] * 97  # clip a has 3 frames, clip b has 97
+    row = _pooled_summary(df, {"r": 60.0}, {"r": []}, {"r": ms}).iloc[0]
+    assert row["ms_per_frame_mean"] == pytest.approx(np.mean(ms))
+    assert row["ms_per_frame_mean"] != pytest.approx(5.5)  # mean of clip means
+    assert row["ms_per_frame_p95"] == pytest.approx(np.percentile(ms, 95))

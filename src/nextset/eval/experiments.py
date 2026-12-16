@@ -184,7 +184,11 @@ def run_tracking_experiment(
 def summarise(df: pd.DataFrame) -> pd.DataFrame:
     if df.empty:
         return df
-    return df.groupby(["tracker", "sensor", "condition"]).mean(numeric_only=True).reset_index()
+    out = df.groupby(["tracker", "sensor", "condition"]).mean(numeric_only=True).reset_index()
+    # Means/p95s here are averages of per-clip values, not pooled over frames: say so.
+    return out.rename(
+        columns={c: f"{c}_clip_mean" for c in ("ms_per_frame_mean", "ms_per_frame_p95") if c in out}
+    )
 
 
 def summarise_by_condition(df: pd.DataFrame) -> pd.DataFrame:
@@ -199,20 +203,34 @@ def summarise_by_condition(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def validate_session_split(manifest: pd.DataFrame) -> None:
-    """Raise if any recording session appears under more than one split (leakage)."""
-    n = manifest.groupby("session")["split"].nunique()
+    """Raise if any recording session appears under more than one split (leakage).
+
+    Session and split are whitespace-stripped and NaN-filled first, so ``"gig1 "`` and
+    ``"gig1"`` are the same session. A blank session in train/val/test cannot be checked
+    and is an error.
+    """
+    sess = manifest["session"].fillna("").astype(str).str.strip()
+    split = manifest["split"].fillna("").astype(str).str.strip()
+    blank = (sess == "") & split.isin(["train", "val", "test"])
+    if blank.any():
+        rows = ", ".join(str(i) for i in manifest.index[blank])
+        raise ValueError(f"blank session for rows (index): {rows}; cannot verify the split")
+    n = split[sess != ""].groupby(sess[sess != ""]).nunique()
     bad = sorted(str(s) for s in n[n > 1].index)
     if bad:
         raise ValueError(f"sessions span more than one split (leakage): {', '.join(bad)}")
 
 
-def _pooled_summary(df: pd.DataFrame, durations: dict, latencies: dict) -> pd.DataFrame:
+def _pooled_summary(
+    df: pd.DataFrame, durations: dict, latencies: dict, frame_ms: dict
+) -> pd.DataFrame:
     rows = []
     for name, g in df.groupby("recogniser", sort=False):
         tp, fp, fn = int(g["tp"].sum()), int(g["fp"].sum()), int(g["fn"].sum())
         p = tp / (tp + fp) if tp + fp else 0.0
         r = tp / (tp + fn) if tp + fn else 0.0
         lat = np.array(latencies[name], dtype=float)
+        ms = np.array(frame_ms[name], dtype=float)  # every frame of every clip
         rows.append(
             {
                 "recogniser": name,
@@ -228,8 +246,8 @@ def _pooled_summary(df: pd.DataFrame, durations: dict, latencies: dict) -> pd.Da
                 "missed": fn,
                 "latency_mean_s": float(lat.mean()) if lat.size else 0.0,
                 "latency_p95_s": float(np.percentile(lat, 95)) if lat.size else 0.0,
-                "ms_per_frame_mean": float(g["ms_per_frame_mean"].mean()),
-                "ms_per_frame_p95": float(g["ms_per_frame_p95"].max()),
+                "ms_per_frame_mean": float(ms.mean()) if ms.size else 0.0,
+                "ms_per_frame_p95": float(np.percentile(ms, 95)) if ms.size else 0.0,
             }
         )
     return pd.DataFrame(rows)
@@ -252,6 +270,7 @@ def run_recognition_experiment(
     rows = []
     durations = {n: 0.0 for n in recognisers}
     latencies: dict[str, list[float]] = {n: [] for n in recognisers}
+    frame_ms: dict[str, list[float]] = {n: [] for n in recognisers}
     for _, row in manifest.iterrows():
         gt_path = str(row.get("gt_gestures", "")).strip()
         if str(row["split"]).strip() != "test" or not gt_path or gt_path == "nan":
@@ -281,6 +300,7 @@ def run_recognition_experiment(
             res = compute_gesture_metrics(gt, pred, duration, tol)
             durations[name] += duration
             latencies[name].extend(match_latencies(gt, pred, tol))
+            frame_ms[name].extend(ms)
             rows.append(
                 {
                     "clip": row["clip"],
@@ -301,7 +321,7 @@ def run_recognition_experiment(
     out = _unique(results_dir / f"recognition_{stamp}.csv")
     stem = out.stem
     df.to_csv(out, index=False)
-    summary = _pooled_summary(df, durations, latencies) if not df.empty else df
+    summary = _pooled_summary(df, durations, latencies, frame_ms) if not df.empty else df
     summary.to_csv(results_dir / f"{stem}_summary.csv", index=False)
     (results_dir / f"{stem}_config.yaml").write_text(
         yaml.safe_dump(base_cfg.model_dump(), sort_keys=False), encoding="utf-8"

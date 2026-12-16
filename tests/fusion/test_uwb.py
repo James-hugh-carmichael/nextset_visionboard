@@ -173,3 +173,15 @@ def test_runner_passes_hints_only_for_uwb_rows(tmp_path, monkeypatch):
     assert len(seen) == 2 * N
     assert all(h is not None for h in seen[:N])
     assert all(h is None for h in seen[N:])
+
+
+def test_tracking_summary_labels_ms_as_clip_means():
+    from nextset.eval.experiments import summarise
+
+    df = pd.DataFrame(
+        [dict(tracker="ocsort", sensor="rgb", condition="d", availability=0.5,
+              ms_per_frame_mean=1.0, ms_per_frame_p95=2.0)] * 2
+    )
+    out = summarise(df)
+    assert {"ms_per_frame_mean_clip_mean", "ms_per_frame_p95_clip_mean"} <= set(out.columns)
+    assert "ms_per_frame_p95" not in out.columns
