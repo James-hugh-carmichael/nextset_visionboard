@@ -43,12 +43,24 @@ class VideoFileSource:
         if not cap.isOpened():
             raise RuntimeError(f"could not open video: {self.path}")
         try:
+            fps = cap.get(cv2.CAP_PROP_FPS) or 0.0
             idx = 0
+            prev_ts: float | None = None
+            fallback = False
             while True:
                 ok, frame = cap.read()
                 if not ok:
                     break
                 ts = cap.get(cv2.CAP_PROP_POS_MSEC) / 1000.0
+                if not fallback and prev_ts is not None and ts <= prev_ts:
+                    fallback = True
+                    log.warning(
+                        "%s: video timestamps are not increasing (e.g. all zero); "
+                        "using frame_idx / fps (%s) instead", self.path, fps or 30.0,
+                    )
+                prev_ts = ts
+                if fallback:
+                    ts = idx / (fps if fps > 1 else 30.0)
                 yield idx, ts, to_bgr(frame)
                 idx += 1
         finally:

@@ -11,9 +11,9 @@ from typing import Callable
 
 import numpy as np
 import pandas as pd
-import yaml
 
 from nextset.config import AppConfig
+from nextset.provenance import dump_config_yaml
 from nextset.fusion.uwb import make_hint_fn
 from nextset.eval.gesture_metrics import compute_gesture_metrics, match_latencies
 from nextset.eval.ground_truth import load_gesture_gt, load_target_gt
@@ -176,7 +176,7 @@ def run_tracking_experiment(
     df.to_csv(base, index=False)
     summarise(df).to_csv(results_dir / f"{stem}_summary.csv", index=False)
     (results_dir / f"{stem}_config.yaml").write_text(
-        yaml.safe_dump(cfg.model_dump(), sort_keys=False), encoding="utf-8"
+        dump_config_yaml(cfg), encoding="utf-8"
     )
     return df
 
@@ -324,6 +324,6 @@ def run_recognition_experiment(
     summary = _pooled_summary(df, durations, latencies, frame_ms) if not df.empty else df
     summary.to_csv(results_dir / f"{stem}_summary.csv", index=False)
     (results_dir / f"{stem}_config.yaml").write_text(
-        yaml.safe_dump(base_cfg.model_dump(), sort_keys=False), encoding="utf-8"
+        dump_config_yaml(base_cfg), encoding="utf-8"
     )
     return df

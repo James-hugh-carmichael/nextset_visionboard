@@ -17,9 +17,9 @@ from typing import Callable
 import cv2
 import numpy as np
 import pandas as pd
-import yaml
 
 from nextset.config import AppConfig
+from nextset.provenance import dump_config_yaml
 from nextset.eval.experiments import _unique
 from nextset.eval.gesture_metrics import compute_gesture_metrics
 from nextset.pipeline import LATENCY_BUDGET_MS, build_pipeline, draw_overlay
@@ -240,7 +240,7 @@ def review_rows(
     run_dir = _unique(Path(out_root) / f"footage_{stamp}")
     run_dir.mkdir(parents=True, exist_ok=True)
     (run_dir / "config.yaml").write_text(
-        yaml.safe_dump(cfg.model_dump(), sort_keys=False), encoding="utf-8"
+        dump_config_yaml(cfg), encoding="utf-8"
     )
     tol = cfg.eval.match_tolerance_s
     out_rows: list[dict] = []

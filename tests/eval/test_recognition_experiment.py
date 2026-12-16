@@ -174,3 +174,13 @@ def test_pooled_summary_ms_is_pooled_over_all_frames():
     assert row["ms_per_frame_mean"] == pytest.approx(np.mean(ms))
     assert row["ms_per_frame_mean"] != pytest.approx(5.5)  # mean of clip means
     assert row["ms_per_frame_p95"] == pytest.approx(np.percentile(ms, 95))
+
+
+def test_results_config_records_package_versions(setup):
+    tmp, manifest, *_ = setup
+    run_recognition_experiment(
+        manifest, ["noisy"], "ocsort", AppConfig(),
+        base_dir=tmp, cache_dir=tmp, results_dir=tmp / "res",
+    )
+    cfg_file = next((tmp / "res").glob("*_config.yaml"))
+    assert "# numpy:" in cfg_file.read_text(encoding="utf-8")

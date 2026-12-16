@@ -123,3 +123,33 @@ def test_camera_smoke():
     src = CameraSource(0, 640, 480)
     idx, ts, img = next(iter(src))
     assert idx == 0 and img.ndim == 3
+
+
+class ZeroTsCap:
+    def __init__(self, n=4, fps=25.0):
+        self.n, self.i, self.fps = n, 0, fps
+
+    def isOpened(self):
+        return True
+
+    def read(self):
+        if self.i >= self.n:
+            return False, None
+        self.i += 1
+        return True, np.zeros((2, 2, 3), dtype=np.uint8)
+
+    def get(self, prop):
+        return self.fps if prop == cv2.CAP_PROP_FPS else 0.0
+
+    def release(self):
+        pass
+
+
+def test_video_file_source_falls_back_when_timestamps_do_not_increase(tmp_path, monkeypatch, caplog):
+    p = tmp_path / "v.mp4"
+    p.write_bytes(b"x")
+    monkeypatch.setattr(sources.cv2, "VideoCapture", lambda *a, **k: ZeroTsCap())
+    with caplog.at_level("WARNING"):
+        ts = [f[1] for f in VideoFileSource(p)]
+    assert ts == pytest.approx([0.0, 1 / 25, 2 / 25, 3 / 25])
+    assert caplog.text.count("not increasing") == 1
