@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import csv
 from pathlib import Path
 
 import numpy as np
+
+from nextset.types import GestureEvent
 
 
 def load_target_gt(path: Path, target_id: int = 1) -> dict[int, np.ndarray | None]:
@@ -34,3 +37,20 @@ def load_target_gt(path: Path, target_id: int = 1) -> dict[int, np.ndarray | Non
         else:
             target[frame] = np.array([left, top, left + w, top + h], dtype=float)
     return {i: target.get(i) for i in range(max_frame + 1)}
+
+
+def load_gesture_gt(path: Path) -> list[GestureEvent]:
+    """Read ``label,timestamp`` CSV (timestamp = impact moment, s); sorted by time."""
+    with Path(path).open(newline="", encoding="utf-8") as f:
+        events = [GestureEvent(r["label"], float(r["timestamp"]), 1.0) for r in csv.DictReader(f)]
+    return sorted(events, key=lambda e: e.timestamp)
+
+
+def save_gesture_gt(events: list[GestureEvent], path: Path) -> None:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(["label", "timestamp"])
+        for e in sorted(events, key=lambda e: e.timestamp):
+            w.writerow([e.label, f"{e.timestamp:.6f}"])

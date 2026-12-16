@@ -54,6 +54,10 @@ class MidiConfig(_Section):
     port: str = "loopMIDI Port"
 
 
+class EvalConfig(_Section):
+    match_tolerance_s: float = 0.5
+
+
 class AppConfig(_Section):
     pose: PoseConfig = PoseConfig()
     tracker: TrackerConfig = TrackerConfig()
@@ -63,6 +67,7 @@ class AppConfig(_Section):
     rules: RulesConfig = RulesConfig()
     tcn: TcnConfig = TcnConfig()
     midi: MidiConfig = MidiConfig()
+    eval: EvalConfig = EvalConfig()
     mapping_path: str = "configs/mapping.example.yaml"
 
 

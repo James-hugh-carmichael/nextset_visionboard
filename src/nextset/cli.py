@@ -75,9 +75,25 @@ def cmd_track_exp(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_annotate(sub) -> None:
+    p = sub.add_parser("annotate", help="label gesture impact times in a video")
+    p.add_argument("video")
+    p.add_argument("--out", default=None, help="default data/annotations/<stem>.gestures.csv")
+
+
+def cmd_annotate(args: argparse.Namespace) -> int:
+    from nextset.eval.annotate import run_annotator
+
+    video = Path(args.video)
+    out = Path(args.out) if args.out else Path("data/annotations") / f"{video.stem}.gestures.csv"
+    run_annotator(video, out)
+    return 0
+
+
 SUBCOMMANDS: dict[str, tuple[Callable, Callable]] = {
     "track-exp": (_add_track_exp, cmd_track_exp),
     "cache-poses": (_add_cache_poses, cmd_cache_poses),
+    "annotate": (_add_annotate, cmd_annotate),
 }
 
 

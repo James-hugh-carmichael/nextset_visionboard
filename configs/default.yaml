@@ -23,4 +23,6 @@ rules: {}
 tcn: {}
 midi:
   port: loopMIDI Port
+eval:
+  match_tolerance_s: 0.5
 mapping_path: configs/mapping.example.yaml
