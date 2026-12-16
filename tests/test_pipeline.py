@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+import csv
+
+import numpy as np
+import pytest
+
+from nextset.config import AppConfig, TrackerConfig
+from nextset.control.engine import ControlEngine
+from nextset.control.mapping import MappingConfig
+from nextset.pipeline import TIMING_COLUMNS, FrameResult, Pipeline, draw_overlay
+from nextset.tracking.target import TargetSelector
+from nextset.tracking.trackers import make_tracker
+from nextset.types import FramePoses, GestureEvent, PoseDetection
+
+W, H = 320, 240
+
+
+class StubSource:
+    timestamps_are_perf_counter = False
+
+    def __init__(self, n: int = 20, fps: float = 30.0):
+        self.n, self.fps = n, fps
+
+    def __iter__(self):
+        for i in range(self.n):
+            yield i, i / self.fps, np.zeros((H, W, 3), dtype=np.uint8)
+
+
+def _det(x0: float, y0: float, x1: float, y1: float) -> PoseDetection:
+    kp = np.zeros((17, 3), dtype=np.float32)
+    kp[:, 0] = (x0 + x1) / 2
+    kp[:, 1] = np.linspace(y0, y1, 17)
+    kp[:, 2] = 0.9
+    return PoseDetection(np.array([x0, y0, x1, y1], dtype=np.float32), 0.9, kp)
+
+
+class StubPose:
+    def __init__(self, boxes: list[tuple[float, float, float, float]]):
+        self.boxes = boxes
+
+    def estimate(self, frame_idx, timestamp, image):
+        dets = [_det(*b) for b in self.boxes]
+        return FramePoses(frame_idx, timestamp, (image.shape[1], image.shape[0]), dets)
+
+
+class StubRecogniser:
+    def __init__(self, emit_at: int | None = None, raise_at: int | None = None):
+        self.emit_at, self.raise_at, self.n = emit_at, raise_at, -1
+
+    def update(self, target, timestamp):
+        self.n += 1
+        if self.raise_at is not None and self.n == self.raise_at:
+            raise RuntimeError("boom")
+        if self.n == self.emit_at:
+            return [GestureEvent("stomp_right", timestamp, 0.9)]
+        return []
+
+    def reset(self):
+        pass
+
+
+class FakeSink:
+    def __init__(self):
+        self.msgs = []
+        self.closed = False
+
+    def send(self, msgs):
+        self.msgs.extend(msgs)
+
+    def close(self):
+        self.closed = True
+
+
+def mapping(duration_s: float = 0.05) -> MappingConfig:
+    return MappingConfig.model_validate(
+        {
+            "channel": 0,
+            "gestures": {
+                "stomp_right": {"type": "note", "note": 60, "velocity": 100, "duration_s": duration_s}
+            },
+            "cooldown_s": 0.3,
+        }
+    )
+
+
+def build(
+    sink,
+    recogniser,
+    boxes=((100, 40, 180, 220),),
+    timing_log=None,
+    duration_s=0.05,
+    n=20,
+) -> Pipeline:
+    return Pipeline(
+        source=StubSource(n),
+        pose=StubPose(list(boxes)),
+        tracker=make_tracker(TrackerConfig(name="ocsort", det_thresh=0.5)),
+        selector=TargetSelector.from_config(AppConfig().target),
+        recogniser=recogniser,
+        engine=ControlEngine(mapping(duration_s)),
+        midi=sink,
+        timing_log=timing_log,
+    )
+
+
+def test_pipeline_end_to_end_with_stubs(tmp_path):
+    sink = FakeSink()
+    log = tmp_path / "timing.csv"
+    pipe = build(sink, StubRecogniser(emit_at=10), timing_log=log)
+    summary = pipe.run()
+    note_ons = [m for m in sink.msgs if m.type == "note_on"]
+    note_offs = [m for m in sink.msgs if m.type == "note_off"]
+    assert len(note_ons) == 1 and note_ons[0].note == 60
+    assert len(note_offs) == 1  # via later frames or the final flush
+    assert sink.closed
+    with log.open(newline="") as f:
+        reader = csv.DictReader(f)
+        rows = list(reader)
+        assert reader.fieldnames == [
+            "frame_idx", "t_capture", "ms_pose", "ms_track", "ms_select",
+            "ms_recognise", "ms_control", "ms_total", "n_events",
+        ]
+    assert list(TIMING_COLUMNS) == reader.fieldnames
+    assert len(rows) == 20
+    assert sum(int(r["n_events"]) for r in rows) == 1
+    assert summary["n_frames"] == 20
+    assert set(summary) >= {"mean_ms", "p95_ms", "pct_under_100ms"}
+
+
+def test_auto_initialise_picks_largest_person():
+    pipe = build(None, StubRecogniser(), boxes=((10, 100, 50, 160), (150, 20, 280, 230)))
+    sizes = []
+    for i, ts, img in StubSource(10):
+        r = pipe.step(i, ts, img)
+        if r.target is not None:
+            sizes.append((r.target.bbox[2] - r.target.bbox[0]) * (r.target.bbox[3] - r.target.bbox[1]))
+    assert sizes, "target never selected"
+    assert min(sizes) > 100 * 100  # the big person (130x210), not the small one (40x60)
+
+
+def test_step_returns_frame_result_with_timings():
+    pipe = build(None, StubRecogniser())
+    r = pipe.step(0, 0.0, np.zeros((H, W, 3), dtype=np.uint8))
+    assert isinstance(r, FrameResult)
+    assert set(r.timings_ms) >= {"pose", "track", "select", "recognise", "control", "total"}
+
+
+def test_flush_on_exception(tmp_path):
+    sink = FakeSink()
+    log = tmp_path / "t.csv"
+    pipe = build(
+        sink, StubRecogniser(emit_at=3, raise_at=5), duration_s=5.0, timing_log=log
+    )
+    with pytest.raises(RuntimeError, match="boom"):
+        pipe.run()
+    assert [m.type for m in sink.msgs if m.type == "note_on"] == ["note_on"]
+    assert any(m.type == "note_off" for m in sink.msgs)
+    assert sink.closed
+    assert log.exists()
+
+
+def test_max_frames():
+    pipe = build(None, StubRecogniser())
+    assert pipe.run(max_frames=5)["n_frames"] == 5
+
+
+def test_draw_overlay_same_shape():
+    pipe = build(None, StubRecogniser())
+    r = None
+    for i, ts, img in StubSource(8):
+        r = pipe.step(i, ts, img)
+    out = draw_overlay(np.zeros((H, W, 3), dtype=np.uint8), r, last_gesture=("stomp_right", r.timestamp))
+    assert out.shape == (H, W, 3)
+    assert out.any()
+
+
+def test_cli_run_missing_midi_port_returns_2(monkeypatch, capsys):
+    from nextset import cli
+    from nextset.control.midi_out import MidiPortNotFound
+
+    def boom(port):
+        raise MidiPortNotFound("MIDI output port 'x' not found")
+
+    monkeypatch.setattr(cli, "MidiOutput", boom)
+    rc = cli.main(["run", "--source", "video:nonexistent.mp4"])
+    assert rc == 2
+    assert "not found" in capsys.readouterr().err
+
+
+def test_cli_run_bad_source_returns_2(capsys):
+    from nextset import cli
+
+    assert cli.main(["run", "--source", "bogus", "--no-midi"]) == 2
+
+
+@pytest.mark.hardware
+def test_camera_smoke(tmp_path):
+    from nextset.sources import CameraSource
+
+    pipe = build(None, StubRecogniser(), timing_log=tmp_path / "t.csv")
+    pipe.source = CameraSource(0, 640, 480)
+    assert pipe.run(max_frames=10)["n_frames"] == 10

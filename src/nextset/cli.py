@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import argparse
 import csv
+import sys
+from datetime import datetime
 from collections.abc import Callable
 from pathlib import Path
 
 import pandas as pd
 
 from nextset.config import load_config
+from nextset.control.midi_out import MidiOutput, MidiPortNotFound
 from nextset.pose import PoseEstimator, save_pose_cache
 from nextset.sources import VideoFileSource
 
@@ -177,12 +180,86 @@ def cmd_rec_exp(args: argparse.Namespace) -> int:
     return 0
 
 
+def _add_run(sub) -> None:
+    p = sub.add_parser("run", help="live pipeline: camera/video -> MIDI")
+    p.add_argument("--config", default="configs/default.yaml")
+    p.add_argument("--source", required=True, help="camera:0 or video:PATH")
+    p.add_argument("--sensor", choices=["rgb", "thermal"], default="rgb")
+    p.add_argument("--no-midi", action="store_true")
+    p.add_argument("--show", action="store_true", help="overlay window; t=retarget, q=quit")
+    p.add_argument("--timing-log", default=None, help="default data/results/timing_<time>.csv")
+    p.add_argument("--max-frames", type=int, default=None)
+    p.add_argument("--width", type=int, default=1280)
+    p.add_argument("--height", type=int, default=720)
+    p.add_argument("--camera-backend", choices=["auto", "dshow", "msmf"], default="auto")
+
+
+def _make_source(args: argparse.Namespace):
+    from nextset.sources import CameraSource
+
+    kind, _, value = args.source.partition(":")
+    if kind == "camera" and value.isdigit():
+        return CameraSource(
+            int(value), args.width, args.height,
+            mono_to_bgr=args.sensor == "thermal", backend=args.camera_backend,
+        )
+    if kind == "video" and value:
+        return VideoFileSource(Path(value))
+    raise ValueError(f"bad --source {args.source!r}; use camera:<index> or video:<path>")
+
+
+def cmd_run(args: argparse.Namespace) -> int:
+    from nextset.control.engine import ControlEngine
+    from nextset.control.mapping import load_mapping
+    from nextset.pipeline import Pipeline
+    from nextset.recognition.base import make_recogniser
+    from nextset.tracking.target import TargetSelector
+    from nextset.tracking.trackers import make_tracker
+
+    cfg = load_config(Path(args.config))
+    midi = None
+    if not args.no_midi:
+        try:
+            midi = MidiOutput(cfg.midi.port)
+        except MidiPortNotFound as e:
+            print(e, file=sys.stderr)
+            return 2
+    try:
+        source = _make_source(args)
+        engine = ControlEngine(load_mapping(cfg.mapping_path))
+        pc = cfg.pose
+        pipe = Pipeline(
+            source=source,
+            pose=PoseEstimator(pc.weights, pc.device, pc.conf, pc.imgsz),
+            tracker=make_tracker(cfg.tracker),
+            selector=TargetSelector.from_config(cfg.target),
+            recogniser=make_recogniser(cfg),
+            engine=engine,
+            midi=midi,
+            timing_log=Path(args.timing_log) if args.timing_log else Path(
+                f"data/results/timing_{datetime.now():%Y%m%d-%H%M%S}.csv"
+            ),
+            show=args.show,
+        )
+    except (ValueError, FileNotFoundError) as e:
+        if midi is not None:
+            midi.close()
+        print(e, file=sys.stderr)
+        return 2
+    try:
+        pipe.run(args.max_frames)
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
 SUBCOMMANDS: dict[str, tuple[Callable, Callable]] = {
     "track-exp": (_add_track_exp, cmd_track_exp),
     "cache-poses": (_add_cache_poses, cmd_cache_poses),
     "annotate": (_add_annotate, cmd_annotate),
     "train-tcn": (_add_train_tcn, cmd_train_tcn),
     "rec-exp": (_add_rec_exp, cmd_rec_exp),
+    "run": (_add_run, cmd_run),
 }
 
 
