@@ -19,7 +19,13 @@ features:
   max_gap_s: 0.2
 recogniser:
   name: rules
-rules: {}
+rules:
+  baseline_s: 2.0
+  lift_thresh: 0.15
+  land_tol: 0.05
+  min_down_speed: 1.5
+  max_stomp_s: 0.6
+  cooldown_s: 0.4
 tcn: {}
 midi:
   port: loopMIDI Port

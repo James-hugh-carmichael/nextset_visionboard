@@ -43,7 +43,12 @@ class RecogniserConfig(_Section):
 
 
 class RulesConfig(_Section):
-    pass
+    baseline_s: float = 2.0  # window for the grounded-ankle baseline (median)
+    lift_thresh: float = 0.15  # torso lengths the ankle must rise above baseline
+    land_tol: float = 0.05  # torso lengths from baseline that counts as landed
+    min_down_speed: float = 1.5  # torso lengths/s downward speed required
+    max_stomp_s: float = 0.6  # max time from lift to landing
+    cooldown_s: float = 0.4  # per-side refractory period after an event
 
 
 class TcnConfig(_Section):
