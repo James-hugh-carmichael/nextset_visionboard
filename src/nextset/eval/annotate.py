@@ -13,6 +13,9 @@ from nextset.sources import to_bgr
 from nextset.types import GestureEvent
 
 KEY_LABELS = {"l": "stomp_left", "r": "stomp_right"}
+# Label convention: left/right is the PERFORMER's own foot, so "stomp_left" is the foot that
+# appears on the image RIGHT when the performer faces the camera.
+LABEL_CONVENTION = "l = performer's LEFT foot (image right when facing camera), r = performer's RIGHT foot"
 
 
 class Annotator:
@@ -119,13 +122,15 @@ def run_annotator(video: Path, out: Path) -> int:
         raise ValueError(f"no frames in {video}")
     ann = Annotator(load_gesture_gt(out) if Path(out).exists() else None)
     idx = 0
-    win = "annotate (, . step | l stomp_left | r stomp_right | u undo | q save+quit)"
+    win = "annotate (, . step | l performer-left foot | r performer-right foot | u undo | q save+quit)"
     try:
         while True:
             ts, img = seeker.get(idx)
             view = img.copy()
             text = f"t={ts:.3f}s  frame {idx + 1}/{seeker.count}  n={len(ann.events)}  last={ann.last_label}"
             cv2.putText(view, text, (10, 25), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+            cv2.putText(view, LABEL_CONVENTION, (10, view.shape[0] - 12),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 255), 1)
             cv2.imshow(win, view)
             k = cv2.waitKey(100)
             if cv2.getWindowProperty(win, cv2.WND_PROP_VISIBLE) < 1:

@@ -23,6 +23,10 @@ NextSet sends MIDI to a virtual port. Windows cannot create virtual ports from P
 
 Use `configs/mapping.cakewalk.yaml` (set `mapping_path` to it). Notes trigger one-shots. CC 80 is a toggle (left stomp) and CC 81 is the stage position (0-127).
 
+- **Momentary** (the default for a `cc` action): every trigger sends the same `value`, e.g. 127. Use this for "fire" bindings.
+- **Toggle** (`toggle: true`): triggers alternate between `value` and 0, starting at `value`, with the state kept per channel and control. `configs/mapping.cakewalk.yaml` uses this for CC 80, so the first left stomp sends 127 (on) and the next sends 0 (off). Bind CC 80 in Cakewalk to a control that reacts to on/off values, such as record or loop.
+- Note actions that are retriggered before their note-off is due release the previous note first, so a long `duration_s` is not cut short by a stale note-off.
+
 1. Open Cakewalk's MIDI learn / Remote Control (ACT) and start learning the target control.
 2. Perform the gesture (or send the CC) so Cakewalk sees the message and binds it.
 
@@ -42,6 +46,18 @@ Run the whole system on real rehearsals, gigs, or phone and webcam clips. This n
   - stepping out of frame and back;
   - different lighting (bright, dim, coloured or strobe), plus thermal versions if the camera is available.
 - Name files `<session>_<condition>_<nn>.mp4` so they can be promoted into `data/manifest.csv` later.
+
+### Left and right labels
+
+`stomp_left` and `stomp_right` name the **performer's own foot**. The performer's left foot appears on the image *right* when they face the camera. In `nextset annotate` press `l` for the performer's left foot and `r` for the performer's right foot (the window reminds you). Keep this convention for every clip; it matches COCO keypoints, where index 15 is the person's left ankle.
+
+### Camera latency mode
+
+Live camera capture defaults to latest-frame mode: a background thread keeps only the newest frame, so a slow pipeline never works through frames queued up in the driver. The `run` summary reports `dropped_frames`, the frames overwritten before they were processed. Pass `--no-latest-only` to read every frame instead (the old behaviour, which can hide latency).
+
+### Target reacquisition
+
+When the tracked guitarist is lost, only people first seen *after* the loss can become the new target: within `target.reacquire_gate` of the last position before `target.lost_timeout_s`, anywhere after it. A person who was already in view while the guitarist was tracked (for example a bandmate) is never adopted automatically. A UWB hint, or pressing `t` in `run --show`, overrides this.
 
 ### The index file
 

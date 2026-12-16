@@ -180,3 +180,9 @@ def test_unopenable_video_writer_raises(video, tmp_path, monkeypatch):
     monkeypatch.setattr(cv2, "VideoWriter", DeadWriter)
     with pytest.raises(RuntimeError, match="video writer"):
         review_clip(video, AppConfig(), tmp_path / "out", clip="c", build=factory())
+
+
+def test_annotator_label_convention_documented():
+    from nextset.eval.annotate import LABEL_CONVENTION
+
+    assert "performer's LEFT foot" in LABEL_CONVENTION and "image right" in LABEL_CONVENTION
